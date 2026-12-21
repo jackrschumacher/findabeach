@@ -3,6 +3,12 @@
 //   npm run data            (Node 22.6+)
 //   deno run -A scripts/build-beaches.ts
 //   … --force               write even if the beach count dropped sharply
+//   … --full                recompute every beach's facing and zone (downloads the whole coastline)
+//
+// Facing and zone barely ever change, so by default they're reused from the existing
+// public/data/beaches.json and only computed for new or moved beaches. That keeps a refresh to one
+// Overpass query on most builds. The whole run has a time budget (FAB_DATA_BUDGET_S, default 240 s);
+// past it, the script fails and the caller keeps the committed file.
 //
 // For each named natural=beach in the region it records the island, the NWS forecast zone
 // (for alert matching) and which way the beach faces, taken from the nearest OSM coastline
@@ -23,16 +29,21 @@ const [S, W, N, E] = REGION_BOX;
 const BBOX = `${S},${W},${N},${E}`;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const FULL = process.argv.includes('--full');
+const DEADLINE = Date.now() + Number(process.env.FAB_DATA_BUDGET_S ?? 240) * 1000;
+const remaining = () => DEADLINE - Date.now();
 
 async function overpass(query: string): Promise<any> {
   let wait = 5000;
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; ; attempt++) {
+    if (remaining() < 10_000) throw new Error('Overpass: time budget used up');
     const url = OVERPASS[attempt % OVERPASS.length];
     try {
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded' },
         body: 'data=' + encodeURIComponent(query),
+        signal: AbortSignal.timeout(Math.min(remaining(), 150_000)),
       });
       const text = await res.text();
       if (res.ok && text.trimStart().startsWith('{')) return JSON.parse(text);
@@ -40,16 +51,17 @@ async function overpass(query: string): Promise<any> {
     } catch (err) {
       console.warn(`  ${url} -> ${(err as Error).message}`);
     }
-    console.warn(`  retrying in ${wait / 1000}s…`);
-    await sleep(wait);
-    wait = Math.min(wait * 2, 60000);
+    const pause = Math.min(wait, remaining() - 10_000);
+    if (pause <= 0) continue;
+    console.warn(`  retrying in ${Math.round(pause / 1000)}s (${Math.round(remaining() / 1000)}s of budget left)…`);
+    await sleep(pause);
+    wait = Math.min(wait * 2, 30_000);
   }
-  throw new Error('Overpass unavailable after retries');
 }
 
 async function getJson(url: string): Promise<any> {
   for (let attempt = 0; attempt < 4; attempt++) {
-    const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/geo+json' } });
+    const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/geo+json' }, signal: AbortSignal.timeout(30_000) });
     if (res.ok) return res.json();
     await sleep(2000 * (attempt + 1));
   }
@@ -86,20 +98,34 @@ function inGeometry(lon: number, lat: number, g: any): boolean {
   return polys.some((poly: number[][][]) => inRing(lon, lat, poly[0]) && !poly.slice(1).some((h) => inRing(lon, lat, h)));
 }
 
-// ---------- 1. beaches ----------
-console.log('Fetching beaches from Overpass…');
-const beachData = await overpass(`[out:json][timeout:180];nwr["natural"="beach"](${BBOX});out center tags;`);
-const allBeaches = beachData.elements as any[];
+// ---------- 0. previous file (for reuse and the shrink guard) ----------
+const OUT = 'public/data/beaches.json';
+const prevFile: BeachFile | null = existsSync(OUT) ? JSON.parse(readFileSync(OUT, 'utf8')) : null;
+const prevById = new Map((prevFile?.beaches ?? []).map((b) => [b.id, b]));
+const metres = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+/**
+ * The saved record for this beach: same OSM id and moved less than 150 m, or, for pieces that
+ * were merged into another entry last time, the same name within 400 m.
+ */
+function reusable(id: string, lat: number, lon: number, name?: string): Beach | undefined {
+  if (FULL) return undefined;
+  const here = toXY(lat, lon);
+  const p = prevById.get(id);
+  if (p && metres(toXY(p.lat, p.lon), here) < 150) return p;
+  return name ? prevFile?.beaches.find((b) => b.name === name && metres(toXY(b.lat, b.lon), here) < 400) : undefined;
+}
+
+// ---------- 1. beaches and named bays (one query) ----------
+console.log('Fetching beaches and bays from Overpass…');
+const osm = await overpass(`[out:json][timeout:170];(nwr["natural"="beach"](${BBOX});nwr["natural"="bay"]["name"](${BBOX}););out center tags;`);
+const allBeaches = (osm.elements as any[]).filter((e) => e.tags?.natural === 'beach');
 const pos = (e: any): [number, number] => [e.lat ?? e.center?.lat, e.lon ?? e.center?.lon];
 const named = allBeaches.filter((e) => e.tags?.name);
 console.log(`  ${allBeaches.length} beach features, ${named.length} named`);
 
 // Many beaches are drawn without a name, but sit inside a named bay (Magens Bay, Cane Garden Bay…).
 // Name those after the nearest named natural=bay within 600 m, unless a named beach is already nearby.
-console.log('Fetching named bays from Overpass…');
-const bayData = await overpass(`[out:json][timeout:180];nwr["natural"="bay"]["name"](${BBOX});out center tags;`);
-const bays = (bayData.elements as any[]).map((e) => ({ name: e.tags.name as string, xy: toXY(...pos(e)) }));
-const metres = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const bays = (osm.elements as any[]).filter((e) => e.tags?.natural === 'bay').map((e) => ({ name: e.tags.name as string, xy: toXY(...pos(e)) }));
 let adopted = 0;
 for (const e of allBeaches) {
   if (e.tags?.name) continue;
@@ -114,9 +140,23 @@ for (const e of allBeaches) {
 const rawBeaches = named;
 console.log(`  named ${adopted} more beaches after the bay they sit in`);
 
-// ---------- 2. coastline ----------
-console.log('Fetching coastline from Overpass…');
-const coastData = await overpass(`[out:json][timeout:240];way["natural"="coastline"](${BBOX});out geom;`);
+// ---------- 2. coastline (only where needed) ----------
+const elId = (e: any) => e.type[0] + e.id;
+const needFacing = rawBeaches.filter((e) => reusable(elId(e), ...pos(e), e.tags.name)?.facing == null);
+const needZone = rawBeaches.filter((e) => {
+  const [lat, lon] = pos(e);
+  return findIsland(lat, lon).territory !== 'BVI' && !reusable(elId(e), lat, lon, e.tags.name)?.zone;
+});
+console.log(`  reusing facing for ${rawBeaches.length - needFacing.length} beaches, computing ${needFacing.length}`);
+let coastData: any = { elements: [] };
+if (needFacing.length > 150) {
+  console.log('Fetching the whole coastline from Overpass…');
+  coastData = await overpass(`[out:json][timeout:170];way["natural"="coastline"](${BBOX});out geom;`);
+} else if (needFacing.length) {
+  console.log(`Fetching coastline around ${needFacing.length} beaches from Overpass…`);
+  const around = needFacing.map((e) => { const [lat, lon] = pos(e); return `way["natural"="coastline"](around:1600,${lat},${lon});`; }).join('');
+  coastData = await overpass(`[out:json][timeout:120];(${around});out geom;`);
+}
 type Seg = { a: [number, number]; b: [number, number]; brg: number };
 const CELL = 2000; // metres
 const grid = new Map<string, Seg[]>();
@@ -161,17 +201,19 @@ function facingAt(lat: number, lon: number): number | null {
   return Math.round((along + 90) % 360);
 }
 
-// ---------- 3. NWS zones ----------
-console.log('Fetching NWS forecast zones…');
-const zoneList = await getJson('https://api.weather.gov/zones?area=PR,VI&type=forecast');
+// ---------- 3. NWS zones (only if a beach needs one) ----------
 const zones: { id: string; geometry: any }[] = [];
-for (const f of zoneList.features) {
-  const id = f.properties.id as string;
-  const z = await getJson(`https://api.weather.gov/zones/forecast/${id}`);
-  if (z.geometry) zones.push({ id, geometry: z.geometry });
-  await sleep(200);
+if (needZone.length) {
+  console.log(`Fetching NWS forecast zones for ${needZone.length} beaches…`);
+  const zoneList = await getJson('https://api.weather.gov/zones?area=PR,VI&type=forecast');
+  for (const f of zoneList.features) {
+    const id = f.properties.id as string;
+    const z = await getJson(`https://api.weather.gov/zones/forecast/${id}`);
+    if (z.geometry) zones.push({ id, geometry: z.geometry });
+    await sleep(200);
+  }
+  console.log(`  ${zones.length} zones with geometry`);
 }
-console.log(`  ${zones.length} zones with geometry`);
 
 function zoneAt(lat: number, lon: number, territory: string): string | null {
   if (territory === 'BVI') return null;
@@ -200,6 +242,7 @@ for (const el of rawBeaches) {
   const lat = el.lat ?? el.center?.lat, lon = el.lon ?? el.center?.lon;
   if (lat == null || lon == null) continue;
   const island = findIsland(lat, lon);
+  const prev = reusable(el.type[0] + el.id, lat, lon, t.name);
   const alt = [t['name:en'], t['name:es'], t.alt_name, t.short_name].filter((n): n is string => !!n && n !== t.name);
   const b: Beach = {
     id: el.type[0] + el.id,
@@ -208,8 +251,8 @@ for (const el of rawBeaches) {
     lon: +lon.toFixed(5),
     island: island.id,
     territory: island.territory,
-    facing: facingAt(lat, lon),
-    zone: zoneAt(lat, lon, island.territory),
+    facing: prev?.facing ?? facingAt(lat, lon),
+    zone: island.territory === 'BVI' ? null : prev?.zone ?? zoneAt(lat, lon, island.territory),
   };
   if (t['fab:derived_name']) b.derivedName = true;
   if (t.surface) b.surface = t.surface;
@@ -242,8 +285,7 @@ const out: BeachFile = {
 };
 // Guard against a partial Overpass answer silently shrinking the site: keep the old file if the
 // count drops by more than 20 % (override with --force).
-const OUT = 'public/data/beaches.json';
-const previous = existsSync(OUT) ? (JSON.parse(readFileSync(OUT, 'utf8')) as BeachFile).beaches.length : 0;
+const previous = prevFile?.beaches.length ?? 0;
 if (previous && merged.length < previous * 0.8 && !process.argv.includes('--force')) {
   console.error(`Refusing to write: ${merged.length} beaches vs ${previous} before. Rerun with --force if that's expected.`);
   process.exit(1);

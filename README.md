@@ -55,7 +55,9 @@ With Deno, run `deno install`, then `deno run -A npm:vite`.
 npm run data         # or: deno run -A scripts/build-beaches.ts
 ```
 
-The script queries Overpass for beaches, named bays and the coastline, and NWS for zone shapes. It writes `public/data/beaches.json`. Public Overpass servers are often busy, so the script retries with backoff and switches between mirrors.
+The script makes one Overpass query for beaches and named bays. Which way a beach faces and its NWS zone almost never change, so the script reuses those from the existing `public/data/beaches.json`. It computes them only for new or moved beaches, downloading coastline just around those beaches. Run `npm run data -- --full` to recompute everything.
+
+The whole refresh has a 4-minute budget (set `FAB_DATA_BUDGET_S` to change it). Public Overpass servers are often busy, so the script retries and switches between mirrors within that budget.
 
 Unnamed OSM beaches inside a named bay get that bay's name, for example "Magens Bay beach". The detail panel says when a name was made this way.
 
