@@ -66,6 +66,8 @@ select { flex: 1; min-width: 0; }
 .notice { background: #fef3c7; border: 1px solid #fcd34d; padding: 8px 10px; border-radius: 8px; font-size: 0.85rem; }
 
 .detail h2 { font-size: 1.3rem !important; margin: 10px 0 2px !important; }
+.detail.updating > :not(.updating-note):not(h2):not(.meta):not(.alt) { opacity: 0.45; transition: opacity 0.15s; }
+.updating-note { margin: 8px 0 0; padding: 6px 10px; border-radius: 8px; background: #e0f2fe; color: var(--sea-dark); font-size: 0.82rem; }
 .alt { margin: 0; color: var(--muted); font-size: 0.82rem; }
 .scorebox { display: flex; align-items: center; gap: 12px; margin: 12px 0 4px; font-weight: 600; }
 .scorebox .big { width: 56px; height: 56px; border-radius: 50%; background: var(--c); color: #fff; display: grid; place-items: center; font-size: 1.4rem; }

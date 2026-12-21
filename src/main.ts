@@ -211,6 +211,16 @@ function syncUrl() {
   history.replaceState(null, '', `?${q}`);
 }
 
+let refreshSeq = 0; // a newer refresh makes older in-flight ones drop their results
+
+/** While new conditions load, keep the open beach on screen but dimmed, with a note. */
+function markDetailUpdating() {
+  const d = document.querySelector('.detail');
+  if (!d || d.classList.contains('updating')) return;
+  d.classList.add('updating');
+  d.insertAdjacentHTML('afterbegin', '<p class="updating-note" role="status">Updating conditions…</p>');
+}
+
 async function refresh(fit = false) {
   if (!state.origin) return renderResults();
   const o = state.origin;
@@ -221,22 +231,27 @@ async function refresh(fit = false) {
     .sort((a, z) => a.d - z.d)
     .slice(0, NEAREST);
 
+  const seq = ++refreshSeq;
   state.loading = true;
-  renderResults();
+  if (state.selected) markDetailUpdating(); else renderResults();
   try {
     const [cond, alerts] = await Promise.all([
       getConditions(nearest.map((n) => n.b)),
       state.alerts === undefined ? loadAlerts() : Promise.resolve(state.alerts),
     ]);
+    if (seq !== refreshSeq) return;
     state.alerts = alerts;
     state.ranked = nearest.map(({ b, d }) =>
       rankBeach(b, cond.get(b.id) ?? { time: state.hour }, alerts, state.activity, d, b.island !== originIsland, state.units));
   } catch (err) {
+    if (seq !== refreshSeq) return;
     state.error = `Couldn’t load conditions (${(err as Error).message}). Check your connection and try again.`;
     state.ranked = [];
+    state.selected = null;
   }
   state.loading = false;
-  renderResults();
+  if (state.selected) await select(state.selected, true);
+  else renderResults();
   drawRanked();
   if (fit && state.ranked.length) {
     const pts = split(state.ranked).top.slice(0, 6).map((r) => [r.beach.lat, r.beach.lon] as [number, number]);
@@ -253,12 +268,13 @@ async function getConditions(beaches: Beach[]): Promise<Map<string, Conditions>>
 }
 
 function rescore() {
-  if (!state.origin) return;
-  const originIsland = findIsland(state.origin.lat, state.origin.lon).id;
-  state.ranked = state.ranked.map((r) =>
-    rankBeach(r.beach, r.cond, state.alerts ?? null, state.activity, r.distanceKm, r.beach.island !== originIsland, state.units));
-  renderResults();
-  drawRanked();
+  if (state.origin) {
+    const originIsland = findIsland(state.origin.lat, state.origin.lon).id;
+    state.ranked = state.ranked.map((r) =>
+      rankBeach(r.beach, r.cond, state.alerts ?? null, state.activity, r.distanceKm, r.beach.island !== originIsland, state.units));
+  }
+  if (state.selected) select(state.selected, true);
+  else { renderResults(); drawRanked(); }
 }
 
 function split(ranked: Ranked[]) {
@@ -267,20 +283,34 @@ function split(ranked: Ranked[]) {
   return { top, flagged };
 }
 
-async function select(id: string) {
+/**
+ * Open a beach's detail. `refreshing` = the same beach is being redrawn after a change of time,
+ * activity or units: keep the scroll position and the map where they are.
+ */
+async function select(id: string, refreshing = false) {
   state.selected = id;
-  if (!state.ranked.some((r) => r.beach.id === id)) {
+  const inSet = state.ranked.find((r) => r.beach.id === id);
+  if (inSet) {
+    renderDetail(inSet, refreshing);
+  } else {
     // A beach outside the nearest set: fetch and score it on its own.
     const b = state.beaches.find((x) => x.id === id)!;
     const o = state.origin ?? { lat: b.lat, lon: b.lon, label: '' };
-    renderResults();
-    const [cond, alerts] = await Promise.all([getConditions([b]), state.alerts === undefined ? loadAlerts() : Promise.resolve(state.alerts)]);
-    state.alerts = alerts;
-    const extra = rankBeach(b, cond.get(b.id) ?? { time: state.hour }, alerts, state.activity,
-      haversineKm(o.lat, o.lon, b.lat, b.lon), !!state.origin && b.island !== findIsland(o.lat, o.lon).id, state.units);
-    renderDetail(extra);
-  } else {
-    renderDetail(state.ranked.find((r) => r.beach.id === id)!);
+    const hour = state.hour;
+    if (refreshing) markDetailUpdating(); else renderResults();
+    try {
+      const [cond, alerts] = await Promise.all([getConditions([b]), state.alerts === undefined ? loadAlerts() : Promise.resolve(state.alerts)]);
+      if (state.selected !== id || state.hour !== hour) return; // superseded meanwhile
+      state.alerts = alerts;
+      const extra = rankBeach(b, cond.get(b.id) ?? { time: state.hour }, alerts, state.activity,
+        haversineKm(o.lat, o.lon, b.lat, b.lon), !!state.origin && b.island !== findIsland(o.lat, o.lon).id, state.units);
+      renderDetail(extra, refreshing);
+    } catch (err) {
+      if (state.selected !== id) return;
+      state.selected = null;
+      state.error = `Couldn’t load conditions for ${b.name} (${(err as Error).message}).`;
+      renderResults();
+    }
   }
   drawRanked();
 }
@@ -335,7 +365,8 @@ const timeLabel = (iso: string) => {
   return `${h % 12 || 12}${h < 12 ? ' AM' : ' PM'}`;
 };
 
-function renderDetail(r: Ranked) {
+function renderDetail(r: Ranked, refreshing = false) {
+  const scroll = $('#panel').scrollTop;
   const b = r.beach, c = r.cond, u = state.units;
   const wq = WATER_QUALITY[b.territory];
   const tags = [
@@ -400,10 +431,13 @@ function renderDetail(r: Ranked) {
         ${b.zone ? `<a href="${NWS_OFFICE_URL}" target="_blank" rel="noopener">NWS San Juan</a>` : ''}
       </p>
     </article>`;
-  $('#results').scrollTop = 0;
-  $('#panel').scrollTop = 0;
   $<HTMLButtonElement>('.back').onclick = () => { state.selected = null; renderResults(); drawRanked(); };
-  map.panTo([b.lat, b.lon]);
+  if (refreshing) {
+    $('#panel').scrollTop = scroll;
+  } else {
+    $('#panel').scrollTop = 0;
+    map.panTo([b.lat, b.lon]);
+  }
 }
 
 // ---------- controls ----------
@@ -411,7 +445,6 @@ document.querySelectorAll<HTMLButtonElement>('[data-activity]').forEach((btn) =>
   btn.onclick = () => {
     state.activity = btn.dataset.activity as Activity;
     localStorage.setItem('fab:activity', state.activity);
-    state.selected = null;
     syncUrl();
     rescore();
   };
@@ -419,9 +452,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-activity]').forEach((btn) =>
 $('#units').onclick = () => {
   state.units.metric = !state.units.metric;
   localStorage.setItem('fab:metric', state.units.metric ? '1' : '0');
-  state.selected = null;
   rescore();
-  if (!state.origin) renderResults();
 };
 $<HTMLSelectElement>('#start').onchange = (e) => {
   const i = (e.target as HTMLSelectElement).value;
