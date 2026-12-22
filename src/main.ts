@@ -148,6 +148,9 @@ document.querySelector('#app')!.innerHTML = `
         <svg class="ic-side" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.5 4v16" stroke="currentColor" stroke-width="2"/></svg>
         <svg class="ic-sheet" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
+      <button id="sheet-up" class="btn icon" type="button" aria-controls="panel" title="Full-screen results (hide map)" aria-label="Full-screen results (hide map)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12 6-6 6 6M6 18l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
     </div>
     <div class="tabs" role="tablist" aria-label="Activity">
       ${ACTIVITIES.map((a) => `<button role="tab" data-activity="${a.id}"><span class="ti">${a.icon}</span> <span class="tl" data-text="${a.label}">${a.label}</span></button>`).join('')}
@@ -1059,8 +1062,16 @@ class BrandControl extends L.Control {
 }
 const brandControl = new BrandControl({ position: 'topleft' });
 L.DomEvent.disableClickPropagation(brand);
+// Phone results sheet: 'map' (results hidden), 'split' (map above results) or 'list' (results fill the
+// screen, map hidden). Desktop only uses collapsed (= 'map') or shown.
+type Sheet = 'map' | 'split' | 'list';
+let sheet: Sheet = (localStorage.getItem('fab:sheet') as Sheet | null)
+  ?? (localStorage.getItem('fab:collapsed') === '1' ? 'map' : 'split');
+if (!['map', 'split', 'list'].includes(sheet)) sheet = 'split';
+const listMode = () => phone.matches && sheet === 'list';
 function placeToolbar() {
-  if (phone.matches) {
+  // The title badge sits on the map; with the map hidden it goes back to the top of the results.
+  if (phone.matches && !listMode()) {
     brandControl.addTo(map);
   } else {
     brandControl.remove();
@@ -1077,24 +1088,36 @@ function placeToolbar() {
   syncPanelToggle();
   map.invalidateSize();
 }
-let collapsed = localStorage.getItem('fab:collapsed') === '1';
 function syncPanelToggle() {
+  const collapsed = sheet === 'map';
   $('#app').classList.toggle('collapsed', collapsed);
+  $('#app').classList.toggle('listmode', listMode());
   const btn = $('#panel-toggle');
-  const what = phone.matches ? 'results' : 'sidebar';
+  const title = !phone.matches ? `${collapsed ? 'Show' : 'Hide'} sidebar`
+    : sheet === 'map' ? 'Show results' : sheet === 'list' ? 'Show map' : 'Hide results';
   btn.setAttribute('aria-expanded', String(!collapsed));
-  btn.title = `${collapsed ? 'Show' : 'Hide'} ${what}`;
-  btn.setAttribute('aria-label', btn.title);
+  btn.title = title;
+  btn.setAttribute('aria-label', title);
+  $('#sheet-up').hidden = !phone.matches || sheet === 'list';
 }
+function setSheet(next: Sheet) {
+  if (!phone.matches && next === 'list') next = 'split';
+  if (next === sheet) return;
+  const wasList = listMode();
+  sheet = next;
+  localStorage.setItem('fab:sheet', next);
+  if (wasList !== listMode()) placeToolbar();
+  else { syncPanelToggle(); map.invalidateSize(); }
+  if (sheet !== 'map') $('#panel').scrollTop = 0;
+}
+/** Make sure the results are showing (from the map-only view); leaves full-screen results alone. */
 function setCollapsed(c: boolean) {
-  if (c === collapsed) return;
-  collapsed = c;
-  localStorage.setItem('fab:collapsed', c ? '1' : '0');
-  syncPanelToggle();
-  map.invalidateSize();
+  if (c) setSheet('map');
+  else if (sheet === 'map') setSheet('split');
 }
-$('#panel-toggle').onclick = () => setCollapsed(!collapsed);
-$('#lists-btn').onclick = () => (state.showLists && !collapsed ? (state.showLists = false, renderResults()) : showListsView());
+$('#panel-toggle').onclick = () => setSheet(sheet === 'split' ? 'map' : 'split');
+$('#sheet-up').onclick = () => setSheet(sheet === 'map' ? 'split' : 'list');
+$('#lists-btn').onclick = () => (state.showLists && sheet !== 'map' ? (state.showLists = false, renderResults()) : showListsView());
 phone.addEventListener('change', placeToolbar);
 placeToolbar();
 
