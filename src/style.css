@@ -277,6 +277,15 @@ kbd { font: 500 0.72rem ui-monospace, monospace; color: var(--muted); background
 .star { color: #f59e0b; }
 .dhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .btn.save { flex: none; margin-top: 10px; white-space: nowrap; }
+.dhead h2 { flex: 1; min-width: 0; }
+.btn.share { flex: none; margin-top: 10px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.btn.share svg { width: 16px; height: 16px; color: var(--sea); }
+.btn.share.done { color: var(--good); border-color: var(--good); }
+.slabel { display: inline-grid; }
+.slabel > span { grid-area: 1 / 1; text-align: center; }
+.btn.share .s-done, .btn.share.done .s-idle { visibility: hidden; }
+.btn.share.done .s-done { visibility: visible; }
+.slabel > .hid { visibility: hidden; }
 .btn.save[aria-pressed='true'] { color: #b45309; border-color: #f59e0b; background: #fef3c7; }
 [data-theme='dark'] .btn.save[aria-pressed='true'] { color: #fbbf24; background: #3a2f0b; border-color: #a16207; }
 .saved-h { margin-top: 4px !important; }

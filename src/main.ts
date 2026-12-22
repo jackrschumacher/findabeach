@@ -383,8 +383,9 @@ function syncUrl() {
     q.set('lon', state.origin.lon.toFixed(4));
     if (state.origin.label !== 'you') q.set('from', state.origin.label);
   }
+  if (state.selected) q.set('b', state.selected);
   q.set('a', state.activity);
-  history.replaceState(null, '', `?${q}`);
+  history.replaceState(null, '', `?${q}${location.hash}`);
 }
 
 let refreshSeq = 0; // a newer refresh makes older in-flight ones drop their results
@@ -500,6 +501,7 @@ function split(ranked: Ranked[]) {
 async function select(id: string, refreshing = false) {
   if (!refreshing) setCollapsed(false);   // details live in the panel
   state.selected = id;
+  syncUrl();
   const inSet = state.ranked.find((r) => r.beach.id === id);
   if (inSet) {
     renderDetail(inSet, refreshing);
@@ -928,13 +930,40 @@ function rankInfo() {
     + 'Icons: green helps the score, amber is so-so, red hurts it. Tap any icon for details; open a beach to see everything, including what we have no data for. Wave heights at the beach are estimated from the offshore forecast and the direction each beach faces.';
 }
 
+// ---------- share ----------
+/** A short link that opens this beach, ranked for the current activity. */
+const beachLink = (b: Beach) => `${location.origin}/?${new URLSearchParams({ b: b.id, a: state.activity })}`;
+function wireShare(b: Beach) {
+  const btn = document.querySelector<HTMLButtonElement>('.btn.share')!;
+  btn.onclick = async () => {
+    const url = beachLink(b);
+    const activity = ACTIVITIES.find((a) => a.id === state.activity)!;
+    // Phones get the system share sheet; elsewhere the link is copied.
+    if (navigator.share && phone.matches) {
+      try { await navigator.share({ title: `${b.name} · Find a Beach`, text: `${b.name}: ${activity.label.toLowerCase()} conditions`, url }); } catch { /* cancelled */ }
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      window.prompt('Copy this link:', url);
+      return;
+    }
+    // Both labels always take up space (one is hidden), so the button never changes size.
+    btn.classList.add('done');
+    btn.setAttribute('aria-label', 'Link copied');
+    setTimeout(() => { btn.classList.remove('done'); btn.setAttribute('aria-label', 'Share a link to this beach'); }, 2000);
+  };
+}
+
 function wireSave(b: Beach) {
   const btn = $<HTMLButtonElement>('.detail .save');
   const box = $<HTMLElement>('.detail .savebox');
   const show = () => {
     const on = isSaved(b.id);
     btn.setAttribute('aria-pressed', String(on));
-    btn.innerHTML = `${on ? `${STAR} Saved` : '☆ Save'} <span class="caret" aria-hidden="true">▾</span>`;
+    // Both labels always take up space (one is hidden), so saving never changes the button's width.
+    btn.innerHTML = `<span class="slabel"><span${on ? ' class="hid"' : ''}>☆ Save</span><span${on ? '' : ' class="hid"'}>${STAR} Saved</span></span> <span class="caret" aria-hidden="true">▾</span>`;
     btn.title = on ? 'Saved: change lists' : 'Save to a list';
   };
   show();
@@ -1053,6 +1082,10 @@ function renderDetail(r: Ranked, refreshing = false) {
     <article class="detail">
       <div class="dhead">
         <h2>${esc(b.name)}</h2>
+        <button class="btn share" type="button" title="Share a link to this beach" aria-label="Share a link to this beach">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M7.5 8 12 3.5 16.5 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 11H6.5A1.5 1.5 0 0 0 5 12.5v7A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5H16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <span class="slabel"><span class="s-idle">Share</span><span class="s-done" aria-hidden="true">Copied</span></span>
+        </button>
         <div class="savewrap">
           <button class="btn save" type="button" aria-haspopup="true" aria-expanded="false"></button>
           ${saveMenu(b)}
@@ -1112,8 +1145,9 @@ function renderDetail(r: Ranked, refreshing = false) {
         ${area?.nws ? `<a href="${nwsForecastUrl(b.lat, b.lon)}" target="_blank" rel="noopener">📡 NWS forecast</a>` : ''}
       </p>
     </article>`;
-  $<HTMLButtonElement>('.back').onclick = () => { state.selected = null; renderResults(); drawRanked(); };
+  $<HTMLButtonElement>('.back').onclick = () => { state.selected = null; syncUrl(); renderResults(); drawRanked(); };
   wireSave(b);
+  wireShare(b);
   if (refreshing) {
     $('#panel').scrollTop = scroll;
   } else {
@@ -1291,7 +1325,9 @@ $('#locate').onclick = () => {
     const a = q.get('a') as Activity | null;
     if (a && ACTIVITIES.some((x) => x.id === a)) state.activity = a;
     const lat = parseFloat(q.get('lat') ?? ''), lon = parseFloat(q.get('lon') ?? '');
-    if (Number.isFinite(lat) && Number.isFinite(lon)) setOrigin({ lat, lon, label: q.get('from') || 'map point' });
+    const shared = state.beaches.find((b) => b.id === q.get('b'));
+    if (Number.isFinite(lat) && Number.isFinite(lon)) setOrigin({ lat, lon, label: q.get('from') || 'map point' }, { selectId: shared?.id });
+    else if (shared) { setOrigin({ lat: shared.lat, lon: shared.lon, label: shared.name }, { selectId: shared.id }); map.setView([shared.lat, shared.lon], 13); }
     else renderResults();
   } catch {
     state.error = 'Couldn’t load the beach list.';
