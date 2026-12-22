@@ -2,7 +2,18 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#faf6ee" />
+    <script>
+      // Set the theme before the page draws, so it doesn't flash. Choice: 'auto' (follow the device), 'light' or 'dark'.
+      (function () {
+        var c = 'auto'; try { c = localStorage.getItem('fab:theme') || 'auto'; } catch (e) {}
+        var dark = c === 'dark' || (c === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        document.querySelector('meta[name="theme-color"]').content = dark ? '#0f172a' : '#faf6ee';
+      })();
+    </script>
     <meta name="description" content="Find the best beach near you anywhere in the United States and its territories, ranked on live wind, wave, tide and safety-alert data." />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏖️</text></svg>" />
     <title>Find a Beach: United States &amp; territories</title>

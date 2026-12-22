@@ -14,7 +14,7 @@ export const ACTIVITIES: { id: Activity; label: string; icon: string }[] = [
   { id: 'swim', label: 'Swimming', icon: '🏊' },
   { id: 'snorkel', label: 'Snorkeling', icon: '🤿' },
   { id: 'surf', label: 'Surfing', icon: '🏄' },
-  { id: 'relax', label: 'Sun & relax', icon: '⛱️' },
+  { id: 'relax', label: 'Relax', icon: '⛱️' },
 ];
 
 export interface Reason { text: string; effect: 'good' | 'ok' | 'bad' | 'unknown' }

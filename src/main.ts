@@ -24,6 +24,8 @@ const UMBRELLA_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true">
   <path d="M12 1.5 5 10.6M12 1.5l7 9.1" stroke="#fff" stroke-width="0.9" opacity="0.85"/>
 </svg>`;
 
+const SEARCH_SVG = `<svg class="mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m15.5 15.5 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+
 /** Countries the place search keeps: the U.S., its territories, and the BVI. */
 const SEARCH_COUNTRIES = new Set(['US', 'PR', 'VI', 'GU', 'MP', 'AS', 'UM', 'VG']);
 const SWIM_GUIDE = { label: 'Swim Guide', url: 'https://www.theswimguide.org/' };
@@ -103,23 +105,22 @@ document.querySelector('#app')!.innerHTML = `
   <aside id="panel">
     <header class="brand">
       <h1><span class="logo">${UMBRELLA_SVG}</span> Find a Beach
+        <button id="theme" class="theme" type="button"></button>
         <a class="gh" href="${REPO_URL}" target="_blank" rel="noopener" title="Source code on GitHub" aria-label="Source code on GitHub">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.71 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
         </a></h1>
       <p class="sub">United States &amp; territories · prototype ${VERSION_LINK}</p>
     </header>
     <section class="controls">
-      <form id="search" class="search" role="search">
-        <input id="q" type="search" placeholder="Town, city or beach name" aria-label="Search for a place or beach" autocomplete="off" />
-        <button class="btn">Search</button>
-      </form>
-      <ul id="hits" class="hits" hidden></ul>
+      <button id="open-search" class="search-trigger" type="button" aria-haspopup="dialog" aria-keyshortcuts="/ Control+K Meta+K">
+        ${SEARCH_SVG}<span>Search</span><kbd>/</kbd>
+      </button>
       <div class="row">
-        <button id="locate" class="btn primary">📍 Use my location</button>
+        <button id="locate" class="btn primary" aria-label="Use my location">📍 <span class="lbl">Use my location</span></button>
         <span class="hint">or click the map</span>
       </div>
       <div class="tabs" role="tablist">
-        ${ACTIVITIES.map((a) => `<button role="tab" data-activity="${a.id}">${a.icon} ${a.label}</button>`).join('')}
+        ${ACTIVITIES.map((a) => `<button role="tab" data-activity="${a.id}"><span class="ti">${a.icon}</span> <span>${a.label}</span></button>`).join('')}
       </div>
       <div class="row">
         <label class="when">When <select id="when"></select></label>
@@ -137,6 +138,16 @@ document.querySelector('#app')!.innerHTML = `
     </footer>
   </aside>
   <main id="map" aria-label="Map"></main>
+  <dialog id="sdlg" class="sdlg" aria-label="Search for a place or beach">
+    <div class="sbar">
+      ${SEARCH_SVG}
+      <input id="q" type="text" role="combobox" aria-expanded="true" aria-controls="hits" aria-autocomplete="list"
+        placeholder="Town, city or beach name" autocomplete="off" spellcheck="false" enterkeyhint="search" />
+      <button id="sclose" class="sclose" type="button" aria-label="Close search">Esc</button>
+    </div>
+    <ul id="hits" class="hits" role="listbox" aria-label="Results"></ul>
+    <p class="sfoot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> choose</span><span><kbd>Esc</kbd> close</span></p>
+  </dialog>
 `;
 
 // ---------- map ----------
@@ -243,18 +254,25 @@ function buildWhen() {
 }
 
 // ---------- flow ----------
+const phone = window.matchMedia('(max-width: 760px)');
+/** On phones the panel is short: scroll past the header to the controls (results) or straight to a beach's details. */
+function scrollPanelTo(sel: '.controls' | '#results') {
+  const panel = $('#panel');
+  panel.scrollTop = phone.matches ? $(sel).getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop : 0;
+}
+
 function setOrigin(o: Origin, opts: { tz?: string; selectId?: string } = {}) {
   state.error = '';
   state.origin = o;
   state.selected = opts.selectId ?? null;
   if (opts.tz && opts.tz !== state.tz) { state.tz = opts.tz; buildWhen(); }
-  closeHits();
   originMarker?.remove();
   originMarker = L.marker([o.lat, o.lon], {
     icon: L.divIcon({ className: 'pin-wrap', html: '<span class="origin"></span>', iconSize: [18, 18], iconAnchor: [9, 9] }),
     zIndexOffset: 2000,
   }).bindTooltip('Searching from here').addTo(map);
   refresh(true);
+  scrollPanelTo('.controls');
 }
 
 function syncUrl() {
@@ -292,6 +310,7 @@ async function refresh(fit = false): Promise<void> {
   if (!state.origin) return renderResults();
   const o = state.origin;
   syncUrl();
+  syncControls();
   const originIsland = islandOf(o.lat, o.lon);
   const nearest = nearestBeaches(o);
   state.notice = nearest.length && nearest[0].d > 150
@@ -344,6 +363,7 @@ async function getConditions(beaches: Beach[], instant: number): Promise<Map<str
 }
 
 function rescore() {
+  syncControls();
   if (state.origin) {
     const originIsland = islandOf(state.origin.lat, state.origin.lon);
     state.ranked = state.ranked.map((r) =>
@@ -391,40 +411,193 @@ async function select(id: string, refreshing = false) {
 }
 
 // ---------- search ----------
-interface Hit { label: string; sub: string; kind: 'place' | 'beach'; lat: number; lon: number; tz?: string; beachId?: string }
+interface Hit { label: string; sub: string; kind: 'place' | 'beach' | 'locate'; lat: number; lon: number; tz?: string; beachId?: string; inland?: boolean }
+const dlg = $<HTMLDialogElement>('#sdlg');
+const qInput = $<HTMLInputElement>('#q');
+const RECENT_KEY = 'fab:recent';
 let hits: Hit[] = [];
-function closeHits() { $('#hits').hidden = true; }
+let active = 0;
+let placeAbort: AbortController | null = null;
+let placeTimer = 0;
+const placeCache = new Map<string, Hit[]>();
 
-async function search(q: string) {
-  const term = q.trim();
-  if (!term) return closeHits();
-  const lower = term.toLowerCase();
-  const beachHits: Hit[] = state.beaches
-    .filter((b) => b.name.toLowerCase().includes(lower) || b.altNames?.some((n) => n.toLowerCase().includes(lower)))
-    .slice(0, 6)
-    .map((b) => ({ label: b.name, sub: [islandName(b.island), areaName(b.area)].filter(Boolean).join(', '), kind: 'beach', lat: b.lat, lon: b.lon, beachId: b.id }));
-  let placeHits: Hit[] = [];
-  try {
-    const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(term)}&count=20&language=en&format=json`);
-    const json = await res.json();
-    placeHits = (json.results ?? [])
-      .filter((r: any) => SEARCH_COUNTRIES.has(r.country_code))
-      .slice(0, 6)
-      .map((r: any) => ({ label: r.name, sub: [r.admin1, r.country_code === 'US' ? '' : r.country].filter(Boolean).join(', '), kind: 'place', lat: r.latitude, lon: r.longitude, tz: r.timezone }));
-  } catch { /* beach matches still work offline */ }
-  hits = [...placeHits, ...beachHits];
-  const ul = $('#hits');
-  ul.innerHTML = hits.length
-    ? hits.map((h, i) => `<li><button data-i="${i}"><span>${h.kind === 'beach' ? '🏖️' : '📍'} ${esc(h.label)}</span><small>${esc(h.sub)}</small></button></li>`).join('')
-    : '<li class="none">No places or beaches found in the U.S. or its territories.</li>';
-  ul.hidden = false;
-  ul.querySelectorAll<HTMLButtonElement>('button').forEach((btn) => (btn.onclick = () => {
-    const h = hits[+btn.dataset.i!];
-    $<HTMLInputElement>('#q').value = h.label;
-    setOrigin({ lat: h.lat, lon: h.lon, label: h.label }, { tz: h.tz, selectId: h.beachId });
+/** Lower-case and strip accents and apostrophes (incl. the Hawaiian ʻokina), keeping a map back to the original indices, so "rincon" finds "Rincón" and "kaan" finds "Kaʻanapali". */
+function fold(s: string): { text: string; idx: number[] } {
+  let text = ''; const idx: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const f = s[i].normalize('NFD').replace(/\p{M}|['’ʻ`]/gu, '').toLowerCase();
+    for (const ch of f) { text += ch; idx.push(i); }
+  }
+  return { text, idx };
+}
+const foldStr = (s: string) => fold(s).text;
+
+function highlight(label: string, term: string): string {
+  const t = foldStr(term.trim());
+  if (!t) return esc(label);
+  const { text, idx } = fold(label);
+  const at = text.indexOf(t);
+  if (at < 0) return esc(label);
+  const start = idx[at], end = idx[at + t.length - 1] + 1;
+  return `${esc(label.slice(0, start))}<mark>${esc(label.slice(start, end))}</mark>${esc(label.slice(end))}`;
+}
+
+/** 0 = name starts with the term, 1 = a word starts with it, 2 = contains it; null = no match. */
+function matchRank(name: string, t: string): number | null {
+  const f = foldStr(name);
+  const at = f.indexOf(t);
+  if (at < 0) return null;
+  if (at === 0) return 0;
+  return /[\s'’(-]/.test(f[at - 1]) ? 1 : 2;
+}
+
+function beachMatches(term: string): Hit[] {
+  const t = foldStr(term.trim());
+  if (t.length < 2) return [];
+  const o = state.origin;
+  const found: { b: Beach; r: number; d: number }[] = [];
+  for (const b of state.beaches) {
+    let r = matchRank(b.name, t);
+    if (r === null) for (const n of b.altNames ?? []) { const ra = matchRank(n, t); if (ra !== null) r = Math.min(r ?? 9, ra + 0.5); }
+    if (r === null) continue;
+    found.push({ b, r, d: o ? haversineKm(o.lat, o.lon, b.lat, b.lon) : 0 });
+  }
+  found.sort((x, y) => x.r - y.r || x.d - y.d || x.b.name.localeCompare(y.b.name));
+  return found.slice(0, 8).map(({ b }) => ({
+    label: b.name, sub: place(b), kind: 'beach', lat: b.lat, lon: b.lon, beachId: b.id, inland: b.inland,
   }));
 }
-$<HTMLFormElement>('#search').onsubmit = (e) => { e.preventDefault(); search($<HTMLInputElement>('#q').value); };
+
+async function placeMatches(term: string, signal: AbortSignal): Promise<Hit[]> {
+  const key = foldStr(term.trim());
+  if (placeCache.has(key)) return placeCache.get(key)!;
+  const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(term.trim())}&count=30&language=en&format=json`, { signal });
+  const json = await res.json();
+  const out: Hit[] = (json.results ?? [])
+    .filter((r: any) => SEARCH_COUNTRIES.has(r.country_code))
+    .slice(0, 6)
+    .map((r: any) => ({
+      label: r.name,
+      sub: [r.admin2 && r.admin2 !== r.name ? r.admin2 : '', r.admin1, r.country_code === 'US' ? '' : r.country].filter(Boolean).join(', '),
+      kind: 'place', lat: r.latitude, lon: r.longitude, tz: r.timezone,
+    }));
+  placeCache.set(key, out);
+  return out;
+}
+
+function recent(): Hit[] {
+  try { return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]'); } catch { return []; }
+}
+function remember(h: Hit) {
+  if (h.kind === 'locate') return;
+  const list = [h, ...recent().filter((x) => !(x.label === h.label && Math.abs(x.lat - h.lat) < 1e-4 && Math.abs(x.lon - h.lon) < 1e-4))].slice(0, 6);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+}
+
+const LOCATE_HIT: Hit = { label: 'Use my location', sub: 'Find beaches near you', kind: 'locate', lat: 0, lon: 0 };
+const hitIcon = (h: Hit) => h.kind === 'locate' ? '📍' : h.kind === 'beach' ? (h.inland ? '🏞️' : '🏖️') : '🏙️';
+
+function renderHits(groups: { title: string; items: Hit[]; note?: string }[], term: string) {
+  hits = groups.flatMap((g) => g.items);
+  if (active >= hits.length) active = 0;
+  let i = 0;
+  const html = groups.map((g) => {
+    if (!g.items.length && !g.note) return '';
+    const items = g.items.map((h) => {
+      const n = i++;
+      return `<li id="hit-${n}" role="option" class="hit" data-i="${n}" aria-selected="${n === active}">
+        <span class="hi">${hitIcon(h)}</span>
+        <span class="ht"><span class="hl">${highlight(h.label, term)}</span>${h.sub ? `<small>${esc(h.sub)}</small>` : ''}</span>
+        <span class="hk">${h.kind === 'beach' ? 'Beach' : h.kind === 'place' ? 'Place' : ''}</span>
+      </li>`;
+    }).join('');
+    return `<li class="hgroup" role="presentation">${g.title}</li>${items}${g.note ? `<li class="none" role="presentation">${g.note}</li>` : ''}`;
+  }).join('');
+  const ul = $('#hits');
+  ul.innerHTML = html || `<li class="none" role="presentation">Type a town, city or beach name.</li>`;
+  qInput.setAttribute('aria-activedescendant', hits.length ? `hit-${active}` : '');
+  ul.querySelectorAll<HTMLElement>('.hit').forEach((el) => {
+    el.onmousemove = () => { if (active !== +el.dataset.i!) setActive(+el.dataset.i!); };
+    el.onclick = () => choose(hits[+el.dataset.i!]);
+  });
+}
+
+function setActive(n: number) {
+  if (!hits.length) return;
+  active = (n + hits.length) % hits.length;
+  $('#hits').querySelectorAll<HTMLElement>('.hit').forEach((el) => el.setAttribute('aria-selected', String(+el.dataset.i! === active)));
+  qInput.setAttribute('aria-activedescendant', `hit-${active}`);
+  document.getElementById(`hit-${active}`)?.scrollIntoView({ block: 'nearest' });
+}
+
+function update() {
+  const term = qInput.value;
+  const t = term.trim();
+  clearTimeout(placeTimer);
+  placeAbort?.abort();
+  active = 0;
+  if (!t) {
+    const rec = recent();
+    return renderHits([{ title: 'Start from', items: [LOCATE_HIT] }, { title: 'Recent', items: rec }], '');
+  }
+  const beaches = beachMatches(term);
+  // Strong beach-name matches go first; otherwise places, which are what most searches are for.
+  const beachFirst = beaches.length > 0 && matchRank(beaches[0].label, foldStr(t)) === 0;
+  const show = (places: Hit[], note?: string) => {
+    const pg = { title: 'Places', items: places, note };
+    const bg = { title: 'Beaches', items: beaches };
+    const groups = beachFirst ? [bg, pg] : [pg, bg];
+    if (!places.length && !beaches.length && !note) {
+      return renderHits([{ title: 'No matches', items: [], note: 'No places or beaches found in the U.S. or its territories.' }], term);
+    }
+    renderHits(groups, term);
+  };
+  const cached = placeCache.get(foldStr(t));
+  if (cached) return show(cached);
+  if (t.length < 2) return show([]);
+  show([], 'Searching places…');
+  placeTimer = window.setTimeout(async () => {
+    const ctl = new AbortController(); placeAbort = ctl;
+    try {
+      const places = await placeMatches(term, ctl.signal);
+      if (qInput.value === term) show(places);
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError' && qInput.value === term) show([], 'Place search is unavailable right now; beach names still work.');
+    }
+  }, 200);
+}
+
+function choose(h: Hit | undefined) {
+  if (!h) return;
+  closeSearch();
+  if (h.kind === 'locate') return $('#locate').click();
+  remember(h);
+  setOrigin({ lat: h.lat, lon: h.lon, label: h.label }, { tz: h.tz, selectId: h.beachId });
+}
+
+function openSearch(prefill = '') {
+  if (dlg.open) return;
+  dlg.showModal();
+  if (prefill) qInput.value = prefill;
+  qInput.focus();
+  qInput.select();
+  update();
+}
+function closeSearch() { if (dlg.open) dlg.close(); }
+
+qInput.oninput = update;
+qInput.onkeydown = (e) => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); setActive(active + 1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(active - 1); }
+  else if (e.key === 'Enter') { e.preventDefault(); choose(hits[active]); }
+};
+$('#open-search').onclick = () => openSearch();
+$('#sclose').onclick = closeSearch;
+dlg.onclick = (e) => { if (e.target === dlg) closeSearch(); };   // backdrop click
+document.addEventListener('keydown', (e) => {
+  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
+  if ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing)) { e.preventDefault(); openSearch(); }
+});
 
 // ---------- rendering ----------
 const reasonIcon = { good: '✓', ok: '•', bad: '✗', unknown: '?' } as const;
@@ -446,9 +619,14 @@ function card(r: Ranked, n?: number): string {
     </button></li>`;
 }
 
-function renderResults(loadingText?: string) {
+/** Show the current activity and units in the controls, whichever view is open. */
+function syncControls() {
   document.querySelectorAll<HTMLButtonElement>('[data-activity]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.activity === state.activity)));
   $('#units').textContent = state.units.metric ? 'Units: m, °C' : 'Units: ft, °F';
+}
+
+function renderResults(loadingText?: string) {
+  syncControls();
   const el = $('#results');
   const err = (state.error ? `<p class="notice">${esc(state.error)}</p>` : '') + (state.notice ? `<p class="notice">${esc(state.notice)}</p>` : '');
   if (loadingText) { el.innerHTML = `${err}<p class="loading">${esc(loadingText)}</p>`; return; }
@@ -551,10 +729,36 @@ function renderDetail(r: Ranked, refreshing = false) {
   if (refreshing) {
     $('#panel').scrollTop = scroll;
   } else {
-    $('#panel').scrollTop = 0;
+    scrollPanelTo('#results');
     map.panTo([b.lat, b.lon]);
   }
 }
+
+// ---------- theme ----------
+type Theme = 'auto' | 'light' | 'dark';
+const THEMES: Record<Theme, { label: string; svg: string }> = {
+  auto: { label: 'Auto (device setting)', svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>' },
+  light: { label: 'Light', svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' },
+  dark: { label: 'Dark', svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z" fill="currentColor"/></svg>' },
+};
+const deviceDark = window.matchMedia('(prefers-color-scheme: dark)');
+let theme: Theme = (['auto', 'light', 'dark'] as const).find((t) => t === localStorage.getItem('fab:theme')) ?? 'auto';
+function applyTheme() {
+  const dark = theme === 'dark' || (theme === 'auto' && deviceDark.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!.content = dark ? '#0f172a' : '#faf6ee';
+  const btn = $('#theme'), next = theme === 'auto' ? 'light' : theme === 'light' ? 'dark' : 'auto';
+  btn.innerHTML = THEMES[theme].svg;
+  btn.title = `Theme: ${THEMES[theme].label}. Click for ${THEMES[next].label.toLowerCase()}.`;
+  btn.setAttribute('aria-label', btn.title);
+}
+$('#theme').onclick = () => {
+  theme = theme === 'auto' ? 'light' : theme === 'light' ? 'dark' : 'auto';
+  localStorage.setItem('fab:theme', theme);
+  applyTheme();
+};
+deviceDark.addEventListener('change', applyTheme);   // Auto follows the device live
+applyTheme();
 
 // ---------- controls ----------
 document.querySelectorAll<HTMLButtonElement>('[data-activity]').forEach((btn) => {
@@ -572,12 +776,13 @@ $('#units').onclick = () => {
   localStorage.setItem('fab:metric', state.units.metric ? '1' : '0');
   rescore();
 };
+function locateDone() { $('#locate .lbl').textContent = 'Use my location'; $('#locate').classList.remove('busy'); }
 $('#locate').onclick = () => {
   if (!navigator.geolocation) { state.error = 'Your browser doesn’t share location. Search for a place instead.'; return renderResults(); }
-  $('#locate').textContent = '📍 Locating…';
+  $('#locate .lbl').textContent = 'Locating…'; $('#locate').classList.add('busy');
   navigator.geolocation.getCurrentPosition(
-    (p) => { $('#locate').textContent = '📍 Use my location'; setOrigin({ lat: p.coords.latitude, lon: p.coords.longitude, label: 'you' }, { tz: browserTz }); },
-    () => { $('#locate').textContent = '📍 Use my location'; state.error = 'Couldn’t get your location. Search for a place or click the map.'; renderResults(); },
+    (p) => { locateDone(); setOrigin({ lat: p.coords.latitude, lon: p.coords.longitude, label: 'you' }, { tz: browserTz }); },
+    () => { locateDone(); state.error = 'Couldn’t get your location. Search for a place or click the map.'; renderResults(); },
     { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
   );
 };
