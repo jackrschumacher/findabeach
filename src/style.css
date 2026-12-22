@@ -185,6 +185,11 @@ kbd { font: 500 0.72rem ui-monospace, monospace; color: var(--muted); background
 }
 
 /* Jump-to-region control on the map */
+.basemap button { display: flex; align-items: center; gap: 6px; font: inherit; font-size: 0.85rem; font-weight: 600; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); box-shadow: 0 1px 4px rgb(0 0 0 / 0.2); cursor: pointer; }
+.basemap button:hover { background: var(--hover); }
+@media (pointer: coarse) { .basemap button { min-height: 40px; font-size: 16px; } }
+.leaflet-tooltip.beach-label { background: none; border: 0; box-shadow: none; padding: 0; color: #fff; font: 600 12px system-ui, sans-serif; text-shadow: 0 0 3px #000, 0 0 2px #000, 0 1px 2px #000; white-space: nowrap; pointer-events: none; }
+.leaflet-tooltip.beach-label::before { display: none; }
 .jump select { font: inherit; font-size: 0.85rem; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); box-shadow: 0 1px 4px rgb(0 0 0 / 0.2); cursor: pointer; }
 
 /* Lake and river beaches: same umbrella, blue canopy */
@@ -217,7 +222,7 @@ kbd { font: 500 0.72rem ui-monospace, monospace; color: var(--muted); background
 [data-theme='dark'] .sdlg { box-shadow: 0 20px 50px rgb(0 0 0 / 0.7); }
 [data-theme='dark'] .sdlg::backdrop { background: rgb(0 0 0 / 0.6); }
 /* Darken the OpenStreetMap tiles; markers and beach dots sit in other panes and keep their colours. */
-[data-theme='dark'] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9) saturate(0.6); }
+[data-theme='dark'] #map:not(.sat) .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9) saturate(0.6); }
 [data-theme='dark'] .leaflet-container { background: var(--map-bg); }
 [data-theme='dark'] .leaflet-bar a, [data-theme='dark'] .leaflet-bar a:hover { background: var(--surface); color: var(--ink); border-color: var(--line); }
 [data-theme='dark'] .leaflet-control-attribution { background: rgb(15 23 42 / 0.75) !important; color: var(--muted); }

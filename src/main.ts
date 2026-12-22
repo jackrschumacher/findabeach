@@ -172,15 +172,91 @@ document.querySelector('#app')!.innerHTML = `
 // ---------- map ----------
 const map = L.map('map', { zoomControl: false, worldCopyJump: true }).fitBounds(JUMPS[0].bounds);
 L.control.zoom({ position: 'bottomright' }).addTo(map);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+const streetLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 18,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-}).addTo(map);
+});
+// Satellite: EOX Sentinel-2 cloudless (about 10 m per pixel, no key needed; CC BY-NC-SA 4.0, so
+// non-commercial use only).
+const EOX = 'https://tiles.maps.eox.at/wmts/1.0.0';
+const satelliteLayer = L.layerGroup([
+  L.tileLayer(`${EOX}/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg`, {
+    maxZoom: 17, maxNativeZoom: 16,
+    attribution: '<a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024)',
+  }),
+]);
+// Place names, points of interest and road names over the imagery: OpenStreetMap data from
+// OpenFreeMap (free, no key), drawn by MapLibre with only the label layers of its style. MapLibre is
+// large, so it's only downloaded the first time someone switches to satellite.
+map.createPane('labels').style.zIndex = '450';   // above the imagery, below the beach markers
+map.getPane('labels')!.style.pointerEvents = 'none';
+const OFM_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+let labelLayer: Promise<L.Layer> | null = null;
+function satelliteLabels(): Promise<L.Layer> {
+  labelLayer ??= (async () => {
+    const [{ maplibreGL }, style] = await Promise.all([
+      import('./maplabels.ts'),
+      fetch(OFM_STYLE).then((r) => r.json()),
+    ]);
+    const skip = new Set(['road_one_way_arrow', 'road_one_way_arrow_opposite']);
+    style.layers = style.layers
+      .filter((l: { type: string; id: string }) => l.type === 'symbol' && !skip.has(l.id))
+      .map((l: { paint?: Record<string, unknown>; layout?: Record<string, unknown> }) => (l.layout?.['text-field']
+        ? { ...l, paint: { ...l.paint, 'text-color': '#fff', 'text-halo-color': 'rgba(0,0,0,0.8)', 'text-halo-width': 1.4, 'text-halo-blur': 0.5 } }
+        : l));
+    style.sources = { openmaptiles: style.sources.openmaptiles };
+    return maplibreGL({
+      style, pane: 'labels', interactive: false,
+      attribution: '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>, data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    } as never) as unknown as L.Layer;
+  })();
+  return labelLayer;
+}
+async function showLabels(on: boolean) {
+  if (!on && !labelLayer) return;
+  try {
+    const layer = await satelliteLabels();
+    if (on && basemap === 'satellite') layer.addTo(map); else layer.remove();
+  } catch (e) {
+    labelLayer = null;   // try again next time
+    console.warn('Satellite labels unavailable', e);
+  }
+}
+type Basemap = 'map' | 'satellite';
+let basemap: Basemap = localStorage.getItem('fab:basemap') === 'satellite' ? 'satellite' : 'map';
+function setBasemap(b: Basemap) {
+  basemap = b;
+  localStorage.setItem('fab:basemap', b);
+  (b === 'satellite' ? streetLayer : satelliteLayer).remove();
+  (b === 'satellite' ? satelliteLayer : streetLayer).addTo(map);
+  map.getContainer().classList.toggle('sat', b === 'satellite');
+  void showLabels(b === 'satellite');
+  if (state.beaches.length) updateBeachLayer();   // beach-name labels only show on satellite
+  const btn = document.querySelector<HTMLButtonElement>('.basemap button');
+  if (btn) {
+    // The button names the view it switches to.
+    btn.innerHTML = b === 'satellite' ? '<span aria-hidden="true">🗺️</span> Map' : '<span aria-hidden="true">🛰️</span> Satellite';
+    btn.title = b === 'satellite' ? 'Switch to the street map' : 'Switch to satellite imagery';
+    btn.setAttribute('aria-pressed', String(b === 'satellite'));
+  }
+}
+class BasemapControl extends L.Control {
+  onAdd() {
+    const div = L.DomUtil.create('div', 'basemap');
+    div.innerHTML = '<button type="button"></button>';
+    L.DomEvent.disableClickPropagation(div);
+    div.querySelector('button')!.onclick = () => setBasemap(basemap === 'satellite' ? 'map' : 'satellite');
+    return div;
+  }
+}
+new BasemapControl({ position: 'bottomright' }).addTo(map);
+setBasemap(basemap);
 const canvas = L.canvas({ padding: 0.5 });
 const dotLayer = L.layerGroup();      // every beach as a fast canvas dot (zoomed out)
 const iconLayer = L.layerGroup();     // umbrellas for beaches in view (zoomed in)
 const rankedLayer = L.layerGroup().addTo(map);
 const ICON_ZOOM = 10;
+const LABEL_ZOOM = 14;
 let originMarker: L.Marker | null = null;
 
 map.on('click', (e: L.LeafletMouseEvent) => setOrigin({ lat: e.latlng.lat, lon: e.latlng.lng, label: 'map point' }));
@@ -221,10 +297,13 @@ function updateBeachLayer() {
     iconLayer.clearLayers();
     const view = map.getBounds().pad(0.3);
     let n = 0;
+    // On satellite, EOX's place labels stop at zoom 14, so beach names are written on the map from there.
+    const labels = basemap === 'satellite' && map.getZoom() >= LABEL_ZOOM;
     for (const b of state.beaches) {
       if (!view.contains([b.lat, b.lon]) || ++n > 800) continue;
       L.marker([b.lat, b.lon], { icon: b.inland ? lakeIcon : beachIcon, keyboard: false, title: b.name })
-        .bindTooltip(tip(b)).on('click', (e) => { L.DomEvent.stopPropagation(e); select(b.id); }).addTo(iconLayer);
+        .bindTooltip(labels ? esc(b.name) : tip(b), labels ? { permanent: true, direction: 'right', className: 'beach-label', offset: [4, -10] } : {})
+        .on('click', (e) => { L.DomEvent.stopPropagation(e); select(b.id); }).addTo(iconLayer);
     }
     iconLayer.addTo(map);
   } else {
