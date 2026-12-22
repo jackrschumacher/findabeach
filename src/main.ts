@@ -3,9 +3,11 @@ import 'leaflet/dist/leaflet.css';
 import './style.css';
 
 import type { Beach, BeachFile } from './types.ts';
+import { aboutHtml } from './about.ts';
+import { allSaved, createList, deleteList, getList, getLists, renameList, savedIds, setInList, type ListBeach } from './lists.ts';
 import { AREAS, JUMPS, areaName, findIsland, islandName } from './regions.ts';
 import { loadAlerts, loadConditions, nwsForecastUrl, thisHour, type Alert, type Conditions } from './conditions.ts';
-import { ACTIVITIES, compass, fmtKm, fmtTemp, fmtWave, fmtWind, haversineKm, rankBeach, type Activity, type Ranked, type Units } from './rank.ts';
+import { ACTIVITIES, type Reason, compass, fmtKm, fmtTemp, fmtWave, fmtWind, haversineKm, rankBeach, type Activity, type Ranked, type Units } from './rank.ts';
 
 const NEAREST = 20;
 const REPO_URL = 'https://github.com/jackrschumacher/findabeach';
@@ -85,6 +87,8 @@ const state = {
   beachTz: new Map<string, string>(),
   ranked: [] as Ranked[],
   selected: null as string | null,
+  list: null as string | null,        // id of the list being ranked, instead of the nearest beaches
+  showLists: false,                   // the panel shows the lists manager
   loading: false,
   error: '',
   notice: '',
@@ -103,41 +107,53 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 
 document.querySelector('#app')!.innerHTML = `
   <aside id="panel">
-    <header class="brand">
+    <header id="brand" class="brand">
       <h1><span class="logo">${UMBRELLA_SVG}</span> Find a Beach
+        <button id="about-btn" class="theme about-btn" type="button" title="About, scoring and data" aria-label="About, scoring and data">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.4" fill="currentColor"/></svg>
+        </button>
         <button id="theme" class="theme" type="button"></button>
         <a class="gh" href="${REPO_URL}" target="_blank" rel="noopener" title="Source code on GitHub" aria-label="Source code on GitHub">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.71 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
         </a></h1>
-      <p class="sub">United States &amp; territories · prototype ${VERSION_LINK}</p>
+      <p class="sub">United States &amp; territories · ${VERSION_LINK}</p>
     </header>
-    <section class="controls">
-      <button id="open-search" class="search-trigger" type="button" aria-haspopup="dialog" aria-keyshortcuts="/ Control+K Meta+K">
-        ${SEARCH_SVG}<span>Search</span><kbd>/</kbd>
-      </button>
-      <div class="row">
-        <button id="locate" class="btn primary" aria-label="Use my location">📍 <span class="lbl">Use my location</span></button>
-        <span class="hint">or click the map</span>
-      </div>
-      <div class="tabs" role="tablist">
-        ${ACTIVITIES.map((a) => `<button role="tab" data-activity="${a.id}"><span class="ti">${a.icon}</span> <span>${a.label}</span></button>`).join('')}
-      </div>
-      <div class="row">
-        <label class="when">When <select id="when"></select></label>
-        <button id="units" class="btn ghost" title="Switch units"></button>
-      </div>
+    <section class="settings row">
+      <label class="when">When <select id="when"></select></label>
+      <button id="units" class="btn ghost" title="Switch units"></button>
     </section>
     <section id="results" aria-live="polite"></section>
     <footer class="foot">
-      <p><strong>Not a substitute for lifeguards or posted flags.</strong> Conditions are forecasts and can be wrong, especially close to shore. When in doubt, don’t go out.</p>
-      <p>Data: beaches © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL) ·
-        weather, marine &amp; place search <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0) ·
-        alerts <a href="https://www.weather.gov/" target="_blank" rel="noopener">National Weather Service</a>.</p>
-      <p>Privacy: your location stays in your browser. Only beach coordinates are sent to the weather services, and place searches to Open-Meteo’s search; map tiles come from OpenStreetMap’s servers. No cookies, no tracking.</p>
-      <p>Open source (GPL-3.0) on <a href="${REPO_URL}" target="_blank" rel="noopener">GitHub</a>. Found a missing beach or a bug? <a href="${REPO_URL}/issues" target="_blank" rel="noopener">Open an issue</a>. Version ${VERSION_LINK}.</p>
+      <p class="foot-warn">⚠️ <strong>Not a substitute for lifeguards or posted flags.</strong> Forecasts can be wrong.</p>
+      <p>Data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> ·
+        <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0) ·
+        <a href="https://www.weather.gov/" target="_blank" rel="noopener">NWS</a></p>
+      <button type="button" class="btn about-open">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.4" fill="currentColor"/></svg>
+        About, scoring &amp; data
+      </button>
     </footer>
   </aside>
   <main id="map" aria-label="Map"></main>
+  <div id="toolbar" class="toolbar">
+    <div class="trow">
+      <button id="open-search" class="search-trigger" type="button" aria-haspopup="dialog" aria-keyshortcuts="/ Control+K Meta+K">
+        ${SEARCH_SVG}<span>Search</span><kbd>/</kbd>
+      </button>
+      <button id="locate" class="btn primary icon" type="button" title="Use my location" aria-label="Use my location">📍</button>
+      <button id="lists-btn" class="btn icon" type="button" title="Your lists" aria-label="Your lists">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12a1 1 0 0 1 1 1V21l-7-4.5L5 21V4.5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      </button>
+      <button id="panel-toggle" class="btn icon" type="button" aria-controls="panel">
+        <svg class="ic-side" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.5 4v16" stroke="currentColor" stroke-width="2"/></svg>
+        <svg class="ic-sheet" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Activity">
+      ${ACTIVITIES.map((a) => `<button role="tab" data-activity="${a.id}"><span class="ti">${a.icon}</span> <span class="tl" data-text="${a.label}">${a.label}</span></button>`).join('')}
+    </div>
+  </div>
+  <dialog id="about" class="about" aria-labelledby="about-title"></dialog>
   <dialog id="sdlg" class="sdlg" aria-label="Search for a place or beach">
     <div class="sbar">
       ${SEARCH_SVG}
@@ -151,7 +167,8 @@ document.querySelector('#app')!.innerHTML = `
 `;
 
 // ---------- map ----------
-const map = L.map('map', { zoomControl: true, worldCopyJump: true }).fitBounds(JUMPS[0].bounds);
+const map = L.map('map', { zoomControl: false, worldCopyJump: true }).fitBounds(JUMPS[0].bounds);
+L.control.zoom({ position: 'bottomright' }).addTo(map);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 18,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
@@ -256,12 +273,14 @@ function buildWhen() {
 // ---------- flow ----------
 const phone = window.matchMedia('(max-width: 760px)');
 /** On phones the panel is short: scroll past the header to the controls (results) or straight to a beach's details. */
-function scrollPanelTo(sel: '.controls' | '#results') {
+function scrollPanelTo(sel: '.settings' | '#results') {
   const panel = $('#panel');
   panel.scrollTop = phone.matches ? $(sel).getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop : 0;
 }
 
 function setOrigin(o: Origin, opts: { tz?: string; selectId?: string } = {}) {
+  state.list = null;
+  state.showLists = false;
   state.error = '';
   state.origin = o;
   state.selected = opts.selectId ?? null;
@@ -272,12 +291,12 @@ function setOrigin(o: Origin, opts: { tz?: string; selectId?: string } = {}) {
     zIndexOffset: 2000,
   }).bindTooltip('Searching from here').addTo(map);
   refresh(true);
-  scrollPanelTo('.controls');
+  scrollPanelTo('.settings');
 }
 
 function syncUrl() {
   const q = new URLSearchParams();
-  if (state.origin) {
+  if (state.origin && !state.list) {
     q.set('lat', state.origin.lat.toFixed(4));
     q.set('lon', state.origin.lon.toFixed(4));
     if (state.origin.label !== 'you') q.set('from', state.origin.label);
@@ -296,6 +315,19 @@ function markDetailUpdating() {
   d.insertAdjacentHTML('afterbegin', '<p class="updating-note" role="status">Updating conditions…</p>');
 }
 
+/** What to rank: a list's beaches (distance 0, no penalty), or the nearest beaches plus saved beaches in the region. */
+function candidates(o: Origin): { b: Beach; d: number }[] {
+  if (state.list) {
+    const l = getList(state.list);
+    return (l?.beaches ?? []).map(resolve).filter((b): b is Beach => !!b).map((b) => ({ b, d: 0 }));
+  }
+  const nearest = nearestBeaches(o);
+  const have = new Set(nearest.map((n) => n.b.id));
+  const extra = savedNear(o.lat, o.lon)
+    .filter((b) => !have.has(b.id) && !(state.activity === 'surf' && b.inland))
+    .map((b) => ({ b, d: haversineKm(o.lat, o.lon, b.lat, b.lon) }));
+  return [...nearest, ...extra];
+}
 function nearestBeaches(o: Origin) {
   // Lake and river beaches have no surf forecast: leave them out of surf rankings.
   const pool = state.activity === 'surf' ? state.beaches.filter((b) => !b.inland) : state.beaches;
@@ -312,8 +344,8 @@ async function refresh(fit = false): Promise<void> {
   syncUrl();
   syncControls();
   const originIsland = islandOf(o.lat, o.lon);
-  const nearest = nearestBeaches(o);
-  state.notice = nearest.length && nearest[0].d > 150
+  const nearest = candidates(o);
+  state.notice = !state.list && nearest.length && nearest[0].d > 150
     ? `The nearest beach we know is ${fmtKm(nearest[0].d, state.units)} away.` : '';
 
   const seq = ++refreshSeq;
@@ -333,7 +365,7 @@ async function refresh(fit = false): Promise<void> {
     state.instant = instant;
     state.alerts = alerts;
     state.ranked = nearest.map(({ b, d }) =>
-      rankBeach(b, cond.get(b.id) ?? { time: '' }, alerts, state.activity, d, (b.island ?? 'mainland') !== originIsland, state.units));
+      rankBeach(b, cond.get(b.id) ?? { time: '' }, alerts, state.activity, d, !state.list && (b.island ?? 'mainland') !== originIsland, state.units));
   } catch (err) {
     if (seq !== refreshSeq) return;
     state.error = `Couldn’t load conditions (${(err as Error).message}). Check your connection and try again.`;
@@ -345,8 +377,8 @@ async function refresh(fit = false): Promise<void> {
   else renderResults();
   drawRanked();
   if (fit && state.ranked.length) {
-    const pts = split(state.ranked).top.slice(0, 6).map((r) => [r.beach.lat, r.beach.lon] as [number, number]);
-    map.fitBounds(L.latLngBounds([[o.lat, o.lon], ...pts]).pad(0.25), { maxZoom: 13 });
+    const pts = (state.list ? state.ranked : split(state.ranked).top.slice(0, 6)).map((r) => [r.beach.lat, r.beach.lon] as [number, number]);
+    map.fitBounds(L.latLngBounds(state.list ? pts : [[o.lat, o.lon], ...pts]).pad(0.25), { maxZoom: 13 });
   }
 }
 
@@ -367,7 +399,7 @@ function rescore() {
   if (state.origin) {
     const originIsland = islandOf(state.origin.lat, state.origin.lon);
     state.ranked = state.ranked.map((r) =>
-      rankBeach(r.beach, r.cond, state.alerts, state.activity, r.distanceKm, (r.beach.island ?? 'mainland') !== originIsland, state.units));
+      rankBeach(r.beach, r.cond, state.alerts, state.activity, r.distanceKm, !state.list && (r.beach.island ?? 'mainland') !== originIsland, state.units));
   }
   if (state.selected) select(state.selected, true);
   else { renderResults(); drawRanked(); }
@@ -384,6 +416,7 @@ function split(ranked: Ranked[]) {
  * activity or units: keep the scroll position and the map where they are.
  */
 async function select(id: string, refreshing = false) {
+  if (!refreshing) setCollapsed(false);   // details live in the panel
   state.selected = id;
   const inSet = state.ranked.find((r) => r.beach.id === id);
   if (inSet) {
@@ -411,7 +444,7 @@ async function select(id: string, refreshing = false) {
 }
 
 // ---------- search ----------
-interface Hit { label: string; sub: string; kind: 'place' | 'beach' | 'locate'; lat: number; lon: number; tz?: string; beachId?: string; inland?: boolean }
+interface Hit { listId?: string; label: string; sub: string; kind: 'place' | 'beach' | 'locate' | 'list'; lat: number; lon: number; tz?: string; beachId?: string; inland?: boolean }
 const dlg = $<HTMLDialogElement>('#sdlg');
 const qInput = $<HTMLInputElement>('#q');
 const RECENT_KEY = 'fab:recent';
@@ -495,7 +528,7 @@ function remember(h: Hit) {
 }
 
 const LOCATE_HIT: Hit = { label: 'Use my location', sub: 'Find beaches near you', kind: 'locate', lat: 0, lon: 0 };
-const hitIcon = (h: Hit) => h.kind === 'locate' ? '📍' : h.kind === 'beach' ? (h.inland ? '🏞️' : '🏖️') : '🏙️';
+const hitIcon = (h: Hit) => h.kind === 'list' ? '📋' : h.kind === 'locate' ? '📍' : h.kind === 'beach' ? (h.inland ? '🏞️' : '🏖️') : '🏙️';
 
 function renderHits(groups: { title: string; items: Hit[]; note?: string }[], term: string) {
   hits = groups.flatMap((g) => g.items);
@@ -507,8 +540,8 @@ function renderHits(groups: { title: string; items: Hit[]; note?: string }[], te
       const n = i++;
       return `<li id="hit-${n}" role="option" class="hit" data-i="${n}" aria-selected="${n === active}">
         <span class="hi">${hitIcon(h)}</span>
-        <span class="ht"><span class="hl">${highlight(h.label, term)}</span>${h.sub ? `<small>${esc(h.sub)}</small>` : ''}</span>
-        <span class="hk">${h.kind === 'beach' ? 'Beach' : h.kind === 'place' ? 'Place' : ''}</span>
+        <span class="ht"><span class="hl">${highlight(h.label, term)}${h.beachId && isSaved(h.beachId) ? ` <span class="star" title="Saved">${STAR}</span>` : ''}</span>${h.sub ? `<small>${esc(h.sub)}</small>` : ''}</span>
+        <span class="hk">${h.kind === 'beach' ? 'Beach' : h.kind === 'place' ? 'Place' : h.kind === 'list' ? 'List' : ''}</span>
       </li>`;
     }).join('');
     return `<li class="hgroup" role="presentation">${g.title}</li>${items}${g.note ? `<li class="none" role="presentation">${g.note}</li>` : ''}`;
@@ -538,16 +571,26 @@ function update() {
   active = 0;
   if (!t) {
     const rec = recent();
-    return renderHits([{ title: 'Start from', items: [LOCATE_HIT] }, { title: 'Recent', items: rec }], '');
+    const near = state.origin && !state.list ? savedNear(state.origin.lat, state.origin.lon) : [];
+    const nearIds = new Set(near.map((b) => b.id));
+    const lists = getLists().map((l): Hit => ({ label: l.name, sub: `${l.beaches.length} beach${l.beaches.length === 1 ? '' : 'es'}`, kind: 'list', lat: 0, lon: 0, listId: l.id }));
+    return renderHits([
+      { title: 'Start from', items: [LOCATE_HIT] },
+      { title: `Saved near ${state.origin?.label ?? ''}`, items: near.map((b): Hit => ({ label: b.name, sub: place(b), kind: 'beach', lat: b.lat, lon: b.lon, beachId: b.id, inland: b.inland })) },
+      { title: 'Your lists', items: lists },
+      { title: 'Recent', items: rec.filter((h) => !h.beachId || !nearIds.has(h.beachId)) },
+    ], '');
   }
   const beaches = beachMatches(term);
+  const tf = foldStr(t);
+  const listHits = getLists().filter((l) => foldStr(l.name).includes(tf)).map((l): Hit => ({ label: l.name, sub: `${l.beaches.length} beach${l.beaches.length === 1 ? '' : 'es'}`, kind: 'list', lat: 0, lon: 0, listId: l.id }));
   // Strong beach-name matches go first; otherwise places, which are what most searches are for.
   const beachFirst = beaches.length > 0 && matchRank(beaches[0].label, foldStr(t)) === 0;
   const show = (places: Hit[], note?: string) => {
     const pg = { title: 'Places', items: places, note };
     const bg = { title: 'Beaches', items: beaches };
-    const groups = beachFirst ? [bg, pg] : [pg, bg];
-    if (!places.length && !beaches.length && !note) {
+    const groups = [...(listHits.length ? [{ title: 'Your lists', items: listHits }] : []), ...(beachFirst ? [bg, pg] : [pg, bg])];
+    if (!places.length && !beaches.length && !listHits.length && !note) {
       return renderHits([{ title: 'No matches', items: [], note: 'No places or beaches found in the U.S. or its territories.' }], term);
     }
     renderHits(groups, term);
@@ -571,6 +614,7 @@ function choose(h: Hit | undefined) {
   if (!h) return;
   closeSearch();
   if (h.kind === 'locate') return $('#locate').click();
+  if (h.kind === 'list') return openList(h.listId!);
   remember(h);
   setOrigin({ lat: h.lat, lon: h.lon, label: h.label }, { tz: h.tz, selectId: h.beachId });
 }
@@ -599,24 +643,167 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing)) { e.preventDefault(); openSearch(); }
 });
 
+// ---------- saved beaches and lists (src/lists.ts; kept in this browser) ----------
+/** Saved beaches only surface automatically near where you're looking: within this distance of the search. */
+const REGION_KM = 80;
+const STAR = '★';
+const isSaved = (id: string) => savedIds().has(id);
+const toListBeach = (b: Beach): ListBeach => ({ id: b.id, name: b.name, sub: place(b), lat: b.lat, lon: b.lon, inland: b.inland });
+/** The current beach for a list entry; matched by name nearby if OpenStreetMap changed its id. */
+const resolve = (x: ListBeach) => state.beaches.find((y) => y.id === x.id)
+  ?? state.beaches.find((y) => y.name === x.name && haversineKm(y.lat, y.lon, x.lat, x.lon) < 0.5);
+/** Saved beaches within REGION_KM of a point. */
+function savedNear(lat: number, lon: number): Beach[] {
+  return allSaved().map(resolve).filter((b): b is Beach => !!b && haversineKm(lat, lon, b.lat, b.lon) <= REGION_KM);
+}
+
+let prevOrigin: Origin | null = null;
+/** Rank a list's beaches, wherever they are. */
+function openList(id: string) {
+  const l = getList(id);
+  if (!l) return;
+  const beaches = l.beaches.map(resolve).filter((b): b is Beach => !!b);
+  state.showLists = false;
+  if (!beaches.length) { state.error = `“${l.name}” has no beaches yet. Open a beach and use Save to add it.`; return renderResults(); }
+  if (!state.list) prevOrigin = state.origin;
+  state.list = id;
+  state.error = '';
+  state.selected = null;
+  const lat = beaches.reduce((t, b) => t + b.lat, 0) / beaches.length, lon = beaches.reduce((t, b) => t + b.lon, 0) / beaches.length;
+  state.origin = { lat, lon, label: l.name };
+  originMarker?.remove(); originMarker = null;
+  setCollapsed(false);
+  closeSearch();
+  refresh(true);
+  scrollPanelTo('.settings');
+}
+function closeList() {
+  state.list = null;
+  state.selected = null;
+  if (prevOrigin) setOrigin(prevOrigin);
+  else { state.origin = null; state.ranked = []; drawRanked(); syncUrl(); renderResults(); }
+}
+function showListsView() {
+  state.showLists = true;
+  setCollapsed(false);
+  renderResults();
+  scrollPanelTo('#results');
+}
+
+/** The Save control on a beach: a checkbox per list, and a box to start a new list. */
+function saveMenu(b: Beach): string {
+  const lists = getLists();
+  return `<div class="savebox" role="group" aria-label="Save to lists" hidden>
+    <p class="small">Save to a list (kept in this browser)</p>
+    ${lists.map((l) => `<label class="savel"><input type="checkbox" data-list="${l.id}" ${l.beaches.some((x) => x.id === b.id) ? 'checked' : ''}/> ${esc(l.name)} <span class="small">${l.beaches.length}</span></label>`).join('')}
+    <form class="newlist"><input name="n" placeholder="${lists.length ? 'New list' : 'Favorites'}" aria-label="New list name" maxlength="60" autocomplete="off"/><button class="btn">${lists.length ? 'Add list' : 'Save'}</button></form>
+  </div>`;
+}
+
+// ---------- rendering ----------// ---------- icon chips: tap one to see what it means ----------
+type Chip = Pick<Reason, 'icon' | 'short' | 'text' | 'effect'>;
+const chip = (x: Chip, big = false) =>
+  `<button type="button" class="ic ${x.effect}${big ? ' big' : ''}" data-tip="${esc(x.text)}" aria-label="${esc(x.text)}"><span class="ic-i" aria-hidden="true">${x.icon}</span>${x.short ? `<span class="ic-s">${esc(x.short)}</span>` : ''}</button>`;
+const info = (text: string) => `<button type="button" class="info" data-tip="${esc(text)}" aria-label="What does this mean?">ⓘ</button>`;
+function hazardChip(h: string): Chip {
+  const nws: [RegExp, string][] = [[/rip current/i, 'Rip current'], [/high surf/i, 'High surf'], [/hurricane/i, 'Hurricane'], [/tropical storm/i, 'Storm'],
+    [/tsunami/i, 'Tsunami'], [/storm surge|coastal flood/i, 'Flooding'], [/small craft/i, 'Small craft'], [/beach hazards/i, 'Hazards']];
+  const [icon, short] = /^NWS/.test(h) ? ['⚠️', nws.find(([re]) => re.test(h))?.[1] ?? 'NWS alert']
+    : /thunder/i.test(h) ? ['⛈️', 'Storms'] : /gust/i.test(h) ? ['💨', 'Gusts'] : /surf/i.test(h) ? ['🌊', 'Rough'] : /closed|private/i.test(h) ? ['🚫', 'Closed'] : ['⚠️', 'Hazard'];
+  return { icon, short, text: h, effect: 'bad' };
+}
+const weatherIcon = (code: number) => code <= 1 ? '☀️' : code === 2 ? '⛅' : code === 3 ? '☁️' : code <= 48 ? '🌫️' : code <= 57 ? '🌦️'
+  : code <= 67 ? '🌧️' : code <= 77 ? '🌨️' : code <= 82 ? '🌦️' : code <= 86 ? '🌨️' : '⛈️';
+
+// One shared popup for every [data-tip] element. Runs in the capture phase, so tapping a chip inside a
+// card explains it instead of opening the beach.
+const tipEl = document.createElement('div');
+tipEl.className = 'tip'; tipEl.setAttribute('role', 'tooltip'); tipEl.hidden = true;
+document.body.append(tipEl);
+let tipFor: HTMLElement | null = null;
+function hideTip() { tipEl.hidden = true; tipFor?.removeAttribute('aria-expanded'); tipFor = null; }
+function showTip(t: HTMLElement) {
+  tipFor?.removeAttribute('aria-expanded');
+  tipFor = t; t.setAttribute('aria-expanded', 'true');
+  tipEl.textContent = t.dataset.tip!;
+  tipEl.hidden = false;
+  const r = t.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+  const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
+  const below = r.bottom + 8 + h < innerHeight;
+  tipEl.style.left = `${left}px`;
+  tipEl.style.top = `${below ? r.bottom + 8 : r.top - h - 8}px`;
+}
+document.addEventListener('click', (e) => {
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-tip]');
+  if (t) { e.stopPropagation(); e.preventDefault(); return tipFor === t ? hideTip() : showTip(t); }
+  if (!tipEl.contains(e.target as Node)) hideTip();
+}, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip(); });
+addEventListener('resize', hideTip);
+document.addEventListener('scroll', hideTip, true);
+
+/** Tide curve as an SVG: modelled sea level from 6 h before to 24 h after the selected hour. */
+function tideGraph(tc: NonNullable<Conditions['tideCurve']>, u: Units, nowLabel: string): string {
+  const pts = tc.levels.map((v, i) => (v === null ? null : { i, v })).filter((p): p is { i: number; v: number } => !!p);
+  if (pts.length < 6) return '';
+  const W = 340, H = 170, L = 10, R = 10, T = 38, B = 38;   // rows: Now label, high labels, curve, low labels, hour ticks
+  const n = tc.levels.length - 1;
+  const lo = Math.min(...pts.map((p) => p.v)), hi = Math.max(...pts.map((p) => p.v)), span = Math.max(hi - lo, 0.05);
+  const x = (i: number) => L + (i / n) * (W - L - R);
+  const y = (v: number) => T + (1 - (v - lo) / span) * (H - T - B);
+  const f = (v: number) => v.toFixed(1);
+  let d = `M${f(x(pts[0].i))},${f(y(pts[0].v))}`;
+  for (let k = 0; k < pts.length - 1; k++) {   // Catmull-Rom spline through the hourly points
+    const p0 = pts[k - 1] ?? pts[k], p1 = pts[k], p2 = pts[k + 1], p3 = pts[k + 2] ?? p2;
+    d += ` C${f(x(p1.i) + (x(p2.i) - x(p0.i)) / 6)},${f(y(p1.v) + (y(p2.v) - y(p0.v)) / 6)} ${f(x(p2.i) - (x(p3.i) - x(p1.i)) / 6)},${f(y(p2.v) - (y(p3.v) - y(p1.v)) / 6)} ${f(x(p2.i))},${f(y(p2.v))}`;
+  }
+  const last = pts[pts.length - 1];
+  const area = `${d} L${f(x(last.i))},${H - 16} L${f(x(pts[0].i))},${H - 16} Z`;
+  const ht = (v: number) => (u.metric ? `${v >= 0 ? '+' : ''}${v.toFixed(1)} m` : `${v >= 0 ? '+' : ''}${(v * 3.281).toFixed(1)} ft`);
+  /** Keep labels inside the graph: anchor them inward near the edges. */
+  const lbl = (cx: number) => (cx < 60 ? `x="${f(Math.max(cx - 6, 2))}" text-anchor="start"` : cx > W - 60 ? `x="${f(Math.min(cx + 6, W - 2))}" text-anchor="end"` : `x="${f(cx)}" text-anchor="middle"`);
+  const marks = pts.slice(1, -1).flatMap((p, k) => {
+    const a = pts[k].v, c = pts[k + 2].v;
+    const kind = p.v >= a && p.v > c ? 'High' : p.v <= a && p.v < c ? 'Low' : null;
+    if (!kind) return [];
+    const ty = kind === 'High' ? Math.max(y(p.v) - 8, 26) : y(p.v) + 15;
+    return [`<circle cx="${f(x(p.i))}" cy="${f(y(p.v))}" r="3" class="tg-x"/>
+      <text ${lbl(x(p.i))} y="${f(ty)}" class="tg-l">${kind} ${isoHourLabel(tc.times[p.i])} · ${ht(p.v)}</text>`];
+  }).join('');
+  const ticks = tc.times.map((t, i) => (+t.slice(11, 13) % 6 === 0 ? i : -1)).filter((i) => i >= 0)
+    .map((i) => `<line x1="${f(x(i))}" x2="${f(x(i))}" y1="${T - 12}" y2="${H - 16}" class="tg-g"/><text x="${f(x(i))}" y="${H - 4}" class="tg-t" text-anchor="middle">${+tc.times[i].slice(11, 13) === 0 ? tc.times[i].slice(5, 10).replace('-', '/') : isoHourLabel(tc.times[i])}</text>`).join('');
+  const atV = tc.levels[tc.at];
+  const now = atV === null ? '' : `<line x1="${f(x(tc.at))}" x2="${f(x(tc.at))}" y1="16" y2="${H - 16}" class="tg-now"/><circle cx="${f(x(tc.at))}" cy="${f(y(atV))}" r="5" class="tg-dot"/>
+    <text ${lbl(x(tc.at))} y="12" class="tg-n">${esc(nowLabel)} ${ht(atV)}</text>`;
+  return `<svg class="tide" viewBox="0 0 ${W} ${H}" role="img" aria-label="Tide graph: modelled sea level over the next day">
+    <defs><linearGradient id="tg-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" class="tg-s1"/><stop offset="1" class="tg-s2"/></linearGradient></defs>
+    ${ticks}<path d="${area}" fill="url(#tg-fill)"/><path d="${d}" class="tg-c"/>${marks}${now}</svg>`;
+}
+
 // ---------- rendering ----------
-const reasonIcon = { good: '✓', ok: '•', bad: '✗', unknown: '?' } as const;
-const place = (b: Beach) => [islandName(b.island), areaName(b.area)].filter(Boolean).join(', ');
+// "Puerto Rico (main island), Puerto Rico" reads as a repeat: name the island only when it isn't the main one.
+const place = (b: Beach) => [b.island === 'pr' ? undefined : islandName(b.island), areaName(b.area)].filter(Boolean).join(', ');
 
 function card(r: Ranked, n?: number): string {
-  const top3 = r.reasons.filter((x) => x.effect !== 'unknown').slice(0, 3);
-  const unknowns = r.reasons.filter((x) => x.effect === 'unknown').length;
+  // Cards stay to one row of chips where possible: distance is already in the line above, the sky icon needs no word,
+  // and missing data (usually just lifeguard status) is listed in the beach's details.
+  const known = r.reasons.filter((x) => x.effect !== 'unknown' && x.icon !== '🚗')
+    .map((x) => (['☀️', '⛅', '☁️'].includes(x.icon) ? { ...x, short: '' }
+      : x.icon === '💨' ? { ...x, short: x.short.replace(/ [NSEW]{1,3}$/, '') } : x));
+  // A beach that isn't recommended just shows why: its hazards (with the wave height on the rough-water one).
+  const hazards = r.hazards.map(hazardChip).map((h) => (h.short === 'Rough' && r.nearshoreWave !== undefined ? { ...h, short: `Rough ${fmtWave(r.nearshoreWave, state.units)}` } : h));
+  const chips = hazards.length ? hazards : [
+    ...known,
+  ];
   return `
-    <li><button class="card ${r.hazards.length ? 'flag' : ''}" data-id="${r.beach.id}">
-      <span class="score" style="--c:${scoreColor(r)}">${r.hazards.length ? '!' : r.score}</span>
+    <li><div class="card ${r.hazards.length ? 'flag' : ''}" data-id="${r.beach.id}">
+      <span class="score" style="--c:${scoreColor(r)}" aria-hidden="true">${r.hazards.length ? '!' : r.score}</span>
       <span class="body">
-        <span class="name">${n ? `<span class="n">${n}.</span> ` : ''}${esc(r.beach.name)}</span>
-        <span class="meta">${esc(place(r.beach))}${r.beach.inland ? ' · lake/river' : ''} · ${fmtKm(r.distanceKm, state.units)}</span>
-        ${r.hazards.length
-          ? `<span class="why bad">${r.hazards.map(esc).join(' · ')}</span>`
-          : `<span class="why">${top3.map((x) => `<span class="${x.effect}">${reasonIcon[x.effect]} ${esc(x.text)}</span>`).join('')}${unknowns ? `<span class="unknown">? ${unknowns} unknown</span>` : ''}</span>`}
+        <button type="button" class="card-open name">${n ? `<span class="n">${n}.</span> ` : ''}${esc(r.beach.name)}${isSaved(r.beach.id) ? ` <span class="star" title="Saved">${STAR}</span>` : ''}<span class="sr">, ${r.hazards.length ? 'not recommended' : `score ${r.score}`}</span></button>
+        <span class="meta">${r.beach.inland ? '🏞️ ' : ''}${esc(place(r.beach))}${state.list ? '' : ` · ${fmtKm(r.distanceKm, state.units)}`}</span>
       </span>
-    </button></li>`;
+      <span class="ics">${chips.map((x) => chip(x)).join('')}</span>
+    </div></li>`;
 }
 
 /** Show the current activity and units in the controls, whichever view is open. */
@@ -630,25 +817,129 @@ function renderResults(loadingText?: string) {
   const el = $('#results');
   const err = (state.error ? `<p class="notice">${esc(state.error)}</p>` : '') + (state.notice ? `<p class="notice">${esc(state.notice)}</p>` : '');
   if (loadingText) { el.innerHTML = `${err}<p class="loading">${esc(loadingText)}</p>`; return; }
+  if (state.showLists) return renderListsView(el, err);
   if (!state.origin) {
     const n = state.beaches.length;
-    el.innerHTML = `${err}<div class="empty"><p>Search for a place, use your location, or click the map to rank the ${NEAREST} nearest beaches for your activity, using live wind, wave, tide and alert data.</p>
+    const lists = getLists();
+    el.innerHTML = `${err}${lists.length ? `<h3 class="saved-h">Your lists</h3><div class="chips listchips">${lists.map((l) => `<button class="chip" data-list="${l.id}">📋 ${esc(l.name)} <span class="small">${l.beaches.length}</span></button>`).join('')}</div>` : ''}<div class="empty"><p>Search for a place, use your location, or click the map to rank the ${NEAREST} nearest beaches for your activity, using live wind, wave, tide and alert data.</p>
       <p class="small">${n ? `${n.toLocaleString()} named beaches` : 'Beaches'} across the 50 states, Puerto Rico, the U.S. Virgin Islands, Guam, the Northern Mariana Islands, American Samoa and the British Virgin Islands. Coral dots are sea beaches, blue dots lake and river beaches.</p></div>`;
+    el.querySelectorAll<HTMLButtonElement>('.listchips .chip').forEach((c) => (c.onclick = () => openList(c.dataset.list!)));
     return;
   }
-  if (state.loading) { el.innerHTML = `${err}<p class="loading">Checking conditions at ${NEAREST} beaches…</p>`; return; }
+  if (state.loading) { el.innerHTML = `${err}<p class="loading">Checking conditions at ${state.list ? 'the beaches in this list' : `${NEAREST} beaches`}…</p>`; return; }
   const { top, flagged } = split(state.ranked);
   const act = ACTIVITIES.find((a) => a.id === state.activity)!;
   el.innerHTML = `${err}
-    <h2>Best for ${act.label.toLowerCase()} near ${esc(state.origin.label)}</h2>
+    ${state.list
+      ? `<div class="listbar"><span>📋 <strong>${esc(state.origin.label)}</strong> · ${state.ranked.length} beach${state.ranked.length === 1 ? '' : 'es'}</span><button class="btn ghost close-list">Close list</button></div>
+         <h2>Best for ${act.label.toLowerCase()} in this list ${info(rankInfo())}</h2>`
+      : `<h2>Best for ${act.label.toLowerCase()} near ${esc(state.origin.label)} ${info(rankInfo())}</h2>`}
     ${top.length ? `<ol class="list">${top.map((r, i) => card(r, i + 1)).join('')}</ol>` : '<p class="empty">No nearby beach looks good for this right now.</p>'}
     ${flagged.length ? `<h3>Not recommended right now</h3><ul class="list">${flagged.map((r) => card(r)).join('')}</ul>` : ''}
-    <p class="small">Scores rank the ${NEAREST} nearest ${state.activity === 'surf' ? 'sea ' : ''}beaches against each other for this activity. Wave heights at the beach are estimated from the offshore forecast and the direction each beach faces; lake and river beaches have no wave forecast.</p>`;
-  el.querySelectorAll<HTMLButtonElement>('.card').forEach((b) => (b.onclick = () => select(b.dataset.id!)));
+    `;
+  el.querySelectorAll<HTMLElement>('.card').forEach((c) => (c.onclick = () => select(c.dataset.id!)));
+  el.querySelector<HTMLButtonElement>('.close-list')?.addEventListener('click', closeList);
 }
 
-function row(label: string, value: string | undefined) {
-  return `<tr><th>${label}</th><td>${value ?? '<span class="unknown">unknown</span>'}</td></tr>`;
+function rankInfo() {
+  return `Scores rank ${state.list ? 'the beaches in this list' : `the ${NEAREST} nearest ${state.activity === 'surf' ? 'sea ' : ''}beaches, plus any saved beaches within ${fmtKm(REGION_KM, state.units)},`} against each other for this activity. `
+    + 'Icons: green helps the score, amber is so-so, red hurts it. Tap any icon for details; open a beach to see everything, including what we have no data for. Wave heights at the beach are estimated from the offshore forecast and the direction each beach faces.';
+}
+
+function wireSave(b: Beach) {
+  const btn = $<HTMLButtonElement>('.detail .save');
+  const box = $<HTMLElement>('.detail .savebox');
+  const show = () => {
+    const on = isSaved(b.id);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.innerHTML = `${on ? `${STAR} Saved` : '☆ Save'} <span class="caret" aria-hidden="true">▾</span>`;
+    btn.title = on ? 'Saved: change lists' : 'Save to a list';
+  };
+  show();
+  const open = (o: boolean) => {
+    box.hidden = !o;
+    btn.setAttribute('aria-expanded', String(o));
+    if (o) box.querySelector<HTMLElement>('input')?.focus({ preventScroll: true });
+  };
+  btn.onclick = () => open(box.hidden);
+  // Close the dropdown on a click outside it, or Escape.
+  const outside = (e: Event) => {
+    if (!btn.isConnected) return document.removeEventListener('click', outside);
+    if (!box.hidden && !(e.target as HTMLElement).closest('.savewrap')) open(false);
+  };
+  document.addEventListener('click', outside);
+  box.onkeydown = btn.onkeydown = (e) => { if (e.key === 'Escape') { open(false); btn.focus(); } };
+  box.querySelectorAll<HTMLInputElement>('input[type=checkbox]').forEach((c) => (c.onchange = () => {
+    setInList(c.dataset.list!, toListBeach(b), c.checked);
+    show();
+  }));
+  box.querySelector<HTMLFormElement>('.newlist')!.onsubmit = (e) => {
+    e.preventDefault();
+    const input = (e.target as HTMLFormElement).n as HTMLInputElement;
+    createList(input.value, toListBeach(b));
+    document.removeEventListener('click', outside);
+    box.outerHTML = saveMenu(b);
+    wireSave(b);
+    $<HTMLElement>('.detail .savebox').hidden = false;
+    $<HTMLElement>('.detail .save').setAttribute('aria-expanded', 'true');
+  };
+}
+
+function renderListsView(el: HTMLElement, err: string) {
+  const lists = getLists();
+  el.innerHTML = `${err}
+    <button class="btn ghost back-lists">← Back</button>
+    <h2>Your lists</h2>
+    <p class="small">Lists are kept in this browser only. Open one to rank its beaches for the current activity and time, wherever they are.</p>
+    ${lists.length ? `<ul class="list lists">${lists.map((l) => `
+      <li class="list-row" data-id="${l.id}">
+        <button class="list-open"><span class="body"><span class="name">📋 ${esc(l.name)}</span>
+          <span class="meta">${l.beaches.length ? `${l.beaches.length} beach${l.beaches.length === 1 ? '' : 'es'}: ${esc(l.beaches.slice(0, 3).map((x) => x.name).join(', '))}${l.beaches.length > 3 ? '…' : ''}` : 'Empty'}</span></span></button>
+        <button class="icon-btn list-rename" title="Rename ${esc(l.name)}" aria-label="Rename ${esc(l.name)}">✎</button>
+        <button class="icon-btn list-del" title="Delete ${esc(l.name)}" aria-label="Delete ${esc(l.name)}">✕</button>
+        ${l.beaches.length ? `<details class="list-beaches"><summary>Edit beaches</summary><ul>${l.beaches.map((x) => `
+          <li><span>${esc(x.name)} <span class="small">${esc(x.sub)}</span></span><button class="icon-btn list-rm" data-beach="${esc(x.id)}" aria-label="Remove ${esc(x.name)}" title="Remove from list">✕</button></li>`).join('')}</ul></details>` : ''}
+      </li>`).join('')}</ul>` : '<p class="empty">No lists yet. Open a beach and use <strong>☆ Save</strong> to start one.</p>'}
+    <form class="newlist"><input name="n" placeholder="New list name" aria-label="New list name" maxlength="60" autocomplete="off"/><button class="btn">Create list</button></form>`;
+  el.querySelector<HTMLButtonElement>('.back-lists')!.onclick = () => { state.showLists = false; renderResults(); };
+  el.querySelectorAll<HTMLElement>('.list-row').forEach((row) => {
+    const id = row.dataset.id!;
+    row.querySelector<HTMLButtonElement>('.list-open')!.onclick = () => openList(id);
+    row.querySelector<HTMLButtonElement>('.list-rename')!.onclick = () => {
+      const name = row.querySelector('.name')!;
+      name.innerHTML = `<input class="rename" value="${esc(getList(id)!.name)}" maxlength="60" aria-label="List name"/>`;
+      const input = name.querySelector<HTMLInputElement>('input')!;
+      input.onclick = (e) => e.stopPropagation();
+      input.focus(); input.select();
+      const done = () => { renameList(id, input.value); renderResults(); };
+      input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); done(); } if (e.key === 'Escape') renderResults(); };
+      input.onblur = done;
+    };
+    const del = row.querySelector<HTMLButtonElement>('.list-del')!;
+    del.onclick = () => {
+      if (del.dataset.armed) { deleteList(id); if (state.list === id) closeList(); else renderResults(); return; }
+      del.dataset.armed = '1'; del.textContent = 'Delete?'; del.classList.add('armed');
+      setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.textContent = '✕'; del.classList.remove('armed'); } }, 3000);
+    };
+    row.querySelectorAll<HTMLButtonElement>('.list-rm').forEach((b) => (b.onclick = () => {
+      const x = getList(id)!.beaches.find((y) => y.id === b.dataset.beach)!;
+      setInList(id, x, false);
+      renderResults();
+      $('#results').querySelector<HTMLDetailsElement>(`.list-row[data-id="${id}"] details`)?.setAttribute('open', '');
+    }));
+  });
+  el.querySelector<HTMLFormElement>('.newlist')!.onsubmit = (e) => {
+    e.preventDefault();
+    const v = (e.target as HTMLFormElement).n.value.trim();
+    if (v) { createList(v); renderResults(); }
+  };
+}
+
+/** A conditions tile: icon, value and label; tap for the full description. */
+function tile(icon: string, value: string | undefined, label: string, tip?: string) {
+  const text = value === undefined ? `${label}: no data` : tip ?? `${label}: ${value}`;
+  return `<button type="button" class="tile${value === undefined ? ' none' : ''}" data-tip="${esc(text)}" aria-label="${esc(text)}">
+    <span class="t-i" aria-hidden="true">${icon}</span><span class="t-v">${value === undefined ? '—' : esc(value)}</span><span class="t-l">${label}</span></button>`;
 }
 
 function renderDetail(r: Ranked, refreshing = false) {
@@ -658,14 +949,14 @@ function renderDetail(r: Ranked, refreshing = false) {
   const wq = area?.waterQuality ?? { label: 'EPA beach advisories', url: 'https://www.epa.gov/beaches' };
   const tz = state.beachTz.get(b.id) ?? state.tz;
   const tags = [
-    b.inland && 'Lake or river beach',
-    b.surface && `Surface: ${b.surface}`,
-    b.lifeguard !== undefined && (b.lifeguard ? 'Lifeguards' : 'No lifeguards'),
-    b.fee !== undefined && (b.fee ? 'Entry fee' : 'Free entry'),
-    b.wheelchair && `Wheelchair: ${b.wheelchair}`,
-    b.dog && `Dogs: ${b.dog}`,
+    b.inland && '🏞️ Lake or river beach',
+    b.surface && `${b.surface === 'sand' ? '🏖️' : '🪨'} ${b.surface[0].toUpperCase()}${b.surface.slice(1)}`,
+    b.lifeguard !== undefined && (b.lifeguard ? '🛟 Lifeguards' : '🛟 No lifeguards'),
+    b.fee !== undefined && (b.fee ? '💵 Entry fee' : '💵 Free entry'),
+    b.wheelchair && `♿ ${b.wheelchair === 'yes' ? 'Wheelchair access' : `Wheelchair: ${b.wheelchair}`}`,
+    b.dog && `🐕 ${b.dog === 'yes' ? 'Dogs allowed' : b.dog === 'no' ? 'No dogs' : `Dogs: ${b.dog}`}`,
     b.nudism && `Nudism: ${b.nudism}`,
-    b.access && `Access: ${b.access}`,
+    b.access && `🚪 Access: ${b.access}`,
   ].filter(Boolean) as string[];
   const osmUrl = `https://www.openstreetmap.org/${({ n: 'node', w: 'way', r: 'relation' } as const)[b.id[0] as 'n']}/${b.id.slice(1)}`;
   const tide = c.tide
@@ -678,54 +969,69 @@ function renderDetail(r: Ranked, refreshing = false) {
   $('#results').innerHTML = `
     <button class="btn ghost back">← Back to results</button>
     <article class="detail">
-      <h2>${esc(b.name)}</h2>
+      <div class="dhead">
+        <h2>${esc(b.name)}</h2>
+        <div class="savewrap">
+          <button class="btn save" type="button" aria-haspopup="true" aria-expanded="false"></button>
+          ${saveMenu(b)}
+        </div>
+      </div>
       ${b.altNames?.length ? `<p class="alt">Also: ${b.altNames.map(esc).join(', ')}</p>` : ''}
-      <p class="meta">${esc(place(b))}${state.origin ? ` · ${fmtKm(r.distanceKm, u)} from ${esc(state.origin.label)}` : ''}</p>
+      <p class="meta">${esc(place(b))}${state.origin && !state.list ? ` · ${fmtKm(r.distanceKm, u)} from ${esc(state.origin.label)}` : ''}</p>
 
       <div class="scorebox" style="--c:${scoreColor(r)}">
         <span class="big">${r.hazards.length ? '!' : r.score}</span>
         <span>${r.hazards.length ? 'Not recommended right now' : `Score for ${ACTIVITIES.find((a) => a.id === state.activity)!.label.toLowerCase()}`}</span>
       </div>
-      ${r.hazards.length ? `<ul class="hazards">${r.hazards.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>` : ''}
-      <h3>Why</h3>
-      <ul class="reasons">${r.reasons.map((x) => `<li class="${x.effect}"><span>${reasonIcon[x.effect]}</span> ${esc(x.text)}</li>`).join('')}</ul>
+      ${r.hazards.length ? `<ul class="hazards">${r.hazards.map((h) => `<li><span aria-hidden="true">${hazardChip(h).icon}</span> ${esc(h)}</li>`).join('')}</ul>` : ''}
+      <h3>Score factors ${info('Green helps the score, amber is so-so, red hurts it, ❔ means no data. Tap an icon for the details.')}</h3>
+      <div class="ics big">${r.reasons.map((x) => chip(x, true)).join('')}</div>
 
       ${r.alerts.length ? `<h3>NWS alerts for this area</h3>${r.alerts.map((a) => `
         <details class="alert"><summary>${esc(a.event)}${a.ends ? ` · until ${esc(fmtTime(Date.parse(a.ends), tz, { weekday: 'short', hour: 'numeric' }))}` : ''}</summary>
         <p>${esc(a.description).replace(/\n\n/g, '</p><p>').replace(/\n/g, ' ')}</p></details>`).join('')}` : ''}
 
-      <h3>Conditions · ${esc(when)}</h3>
-      <table class="cond">
-        ${row('Weather', c.weatherCode !== undefined ? WMO[c.weatherCode] ?? `Code ${c.weatherCode}` : undefined)}
-        ${row('Air', c.air !== undefined ? fmtTemp(c.air, u) : undefined)}
-        ${row('Water', c.sst !== undefined ? fmtTemp(c.sst, u) : undefined)}
-        ${row('Rain chance', c.rainChance !== undefined ? `${c.rainChance}%` : undefined)}
-        ${row('Wind', c.wind !== undefined ? `${fmtWind(c.wind, u)}${c.windDir !== undefined ? ' from ' + compass(c.windDir) : ''}${c.gust !== undefined ? `, gusts ${fmtWind(c.gust, u)}` : ''}` : undefined)}
-        ${row('UV index', c.uv !== undefined ? String(Math.round(c.uv)) : undefined)}
-        ${b.inland ? '' : `
-        ${row('Waves offshore', c.wave !== undefined ? `${fmtWave(c.wave, u)}${c.waveDir !== undefined ? ' from ' + compass(c.waveDir) : ''}${c.wavePeriod ? `, ${Math.round(c.wavePeriod)} s` : ''}` : undefined)}
-        ${row('Swell', c.swell !== undefined ? `${fmtWave(c.swell, u)}${c.swellDir !== undefined ? ' from ' + compass(c.swellDir) : ''}${c.swellPeriod ? `, ${Math.round(c.swellPeriod)} s` : ''}` : undefined)}
-        ${row('At the beach (est.)', r.nearshoreWave !== undefined ? fmtWave(r.nearshoreWave, u) : undefined)}
-        ${row('Beach faces', b.facing !== null ? `${compass(b.facing)} (${b.facing}°)` : undefined)}
-        ${row('Tide', tide)}`}
-      </table>
-      <p class="small">${b.inland
+      <h3>Conditions · ${esc(when)} ${info(b.inland
         ? 'This is a lake or river beach, so there’s no wave or tide forecast; wind is the best guide to how choppy it is.'
-        : 'Wave forecasts are on a coarse grid, so neighbouring beaches can share the same offshore numbers; the “at the beach” estimate adjusts for which way the beach faces. Tide is modelled, not measured.'}</p>
+        : 'Wave forecasts are on a coarse grid, so neighbouring beaches can share the same offshore numbers. “At the beach” adjusts for which way the beach faces.')}</h3>
+      <div class="tiles">
+        ${tile(c.weatherCode !== undefined ? weatherIcon(c.weatherCode) : '⛅', c.weatherCode !== undefined ? WMO[c.weatherCode] ?? `Code ${c.weatherCode}` : undefined, 'Weather')}
+        ${tile('🌡️', c.air !== undefined ? fmtTemp(c.air, u) : undefined, 'Air', 'Air temperature')}
+        ${b.inland ? '' : tile('💧', c.sst !== undefined ? fmtTemp(c.sst, u) : undefined, 'Water', 'Sea surface temperature')}
+        ${tile('🌧️', c.rainChance !== undefined ? `${c.rainChance}%` : undefined, 'Rain', 'Chance of rain this hour')}
+        ${tile('💨', c.wind !== undefined ? `${fmtWind(c.wind, u)}${c.windDir !== undefined ? ' ' + compass(c.windDir) : ''}` : undefined, 'Wind',
+          c.wind !== undefined ? `Wind ${fmtWind(c.wind, u)}${c.windDir !== undefined ? ' from the ' + compass(c.windDir) : ''}${c.gust !== undefined ? `, gusting to ${fmtWind(c.gust, u)}` : ''}` : undefined)}
+        ${tile('🔆', c.uv !== undefined ? String(Math.round(c.uv)) : undefined, 'UV', c.uv !== undefined ? `UV index ${Math.round(c.uv)}${c.uv >= 8 ? ': very high' : c.uv >= 6 ? ': high' : c.uv >= 3 ? ': moderate' : ': low'}` : undefined)}
+        ${b.inland ? '' : `
+        ${tile('🏖️', r.nearshoreWave !== undefined ? fmtWave(r.nearshoreWave, u) : undefined, 'At beach', 'Estimated wave height at the beach, from the offshore forecast and the way the beach faces')}
+        ${tile('🌊', c.wave !== undefined ? fmtWave(c.wave, u) : undefined, 'Offshore',
+          c.wave !== undefined ? `Waves offshore ${fmtWave(c.wave, u)}${c.waveDir !== undefined ? ' from the ' + compass(c.waveDir) : ''}${c.wavePeriod ? `, every ${Math.round(c.wavePeriod)} s` : ''}` : undefined)}
+        ${tile('〰️', c.swell !== undefined ? fmtWave(c.swell, u) : undefined, 'Swell',
+          c.swell !== undefined ? `Swell ${fmtWave(c.swell, u)}${c.swellDir !== undefined ? ' from the ' + compass(c.swellDir) : ''}${c.swellPeriod ? `, every ${Math.round(c.swellPeriod)} s` : ''}` : undefined)}
+        ${tile(b.facing !== null ? `<svg class="arrow" style="--r:${b.facing}deg" viewBox="0 0 24 24"><path d="M12 3 19 20 12 16 5 20z" fill="currentColor"/></svg>` : '🧭', b.facing !== null ? compass(b.facing) : undefined, 'Faces',
+          b.facing !== null ? `The beach faces ${compass(b.facing)} (${b.facing}°), out to sea` : 'Which way the beach faces is unknown')}`}
+      </div>
+      ${!b.inland && c.tideCurve ? `
+      <h3>Tide ${tide ? `· ${esc(tide)}` : ''} ${info('Modelled sea level from Open-Meteo, relative to mean sea level. It’s not a tide-station prediction, so timings can be off by an hour or so and heights are approximate.')}</h3>
+      ${tideGraph(c.tideCurve, u, isNow ? 'Now' : fmtTime(state.instant, tz, { hour: 'numeric' }))}` : ''}
 
       ${tags.length ? `<h3>About this beach</h3><p class="chips">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</p>` : ''}
-      <h3>Water quality</h3>
-      <p>There’s no reliable live water-quality feed here. Check <a href="${wq.url}" target="_blank" rel="noopener">${esc(wq.label)}</a>${showSwimGuide ? ` or <a href="${SWIM_GUIDE.url}" target="_blank" rel="noopener">${SWIM_GUIDE.label}</a>` : ''} for advisories, and avoid swimming for a day or two after heavy rain, especially near river mouths and storm drains.</p>
+      <h3>Water quality ${info('There’s no reliable live water-quality feed. Check the advisories linked here, and avoid swimming for a day or two after heavy rain, especially near river mouths and storm drains.')}</h3>
+      <p class="links">
+        <a href="${wq.url}" target="_blank" rel="noopener">💧 ${esc(wq.label)}</a>
+        ${showSwimGuide ? `<a href="${SWIM_GUIDE.url}" target="_blank" rel="noopener">💧 ${SWIM_GUIDE.label}</a>` : ''}
+      </p>
       <h3>Links</h3>
       <p class="links">
-        <a href="https://www.google.com/maps/dir/?api=1&destination=${b.lat},${b.lon}" target="_blank" rel="noopener">Directions</a>
-        <a href="${osmUrl}" target="_blank" rel="noopener">OpenStreetMap</a>
-        ${b.wikidata ? `<a href="https://www.wikidata.org/wiki/${encodeURIComponent(b.wikidata)}" target="_blank" rel="noopener">Wikidata</a>` : ''}
-        ${b.website && /^https?:\/\//.test(b.website) ? `<a href="${esc(b.website)}" target="_blank" rel="noopener">Website</a>` : ''}
-        ${area?.nws ? `<a href="${nwsForecastUrl(b.lat, b.lon)}" target="_blank" rel="noopener">NWS forecast</a>` : ''}
+        <a href="https://www.google.com/maps/dir/?api=1&destination=${b.lat},${b.lon}" target="_blank" rel="noopener">🧭 Directions</a>
+        <a href="${osmUrl}" target="_blank" rel="noopener">🗺️ OpenStreetMap</a>
+        ${b.wikidata ? `<a href="https://www.wikidata.org/wiki/${encodeURIComponent(b.wikidata)}" target="_blank" rel="noopener">📖 Wikidata</a>` : ''}
+        ${b.website && /^https?:\/\//.test(b.website) ? `<a href="${esc(b.website)}" target="_blank" rel="noopener">🔗 Website</a>` : ''}
+        ${area?.nws ? `<a href="${nwsForecastUrl(b.lat, b.lon)}" target="_blank" rel="noopener">📡 NWS forecast</a>` : ''}
       </p>
     </article>`;
   $<HTMLButtonElement>('.back').onclick = () => { state.selected = null; renderResults(); drawRanked(); };
+  wireSave(b);
   if (refreshing) {
     $('#panel').scrollTop = scroll;
   } else {
@@ -733,6 +1039,86 @@ function renderDetail(r: Ranked, refreshing = false) {
     map.panTo([b.lat, b.lon]);
   }
 }
+
+// ---------- layout: toolbar placement and collapsible panel ----------
+// Desktop: the toolbar (search, location, activities) floats over the map, so it stays usable with the
+// sidebar hidden. Phone: it sits between the map and the results sheet, which can collapse to it.
+const toolbar = $('#toolbar');
+class ToolbarControl extends L.Control {
+  onAdd() { toolbar.classList.add('floating'); return toolbar; }
+  onRemove() { toolbar.classList.remove('floating'); }
+}
+const toolbarControl = new ToolbarControl({ position: 'topleft' });
+L.DomEvent.disableClickPropagation(toolbar);
+L.DomEvent.disableScrollPropagation(toolbar);
+// Phone: the title moves to a compact badge over the map, so it shows even with the results collapsed.
+const brand = $('#brand');
+class BrandControl extends L.Control {
+  onAdd() { brand.classList.add('floating'); return brand; }
+  onRemove() { brand.classList.remove('floating'); }
+}
+const brandControl = new BrandControl({ position: 'topleft' });
+L.DomEvent.disableClickPropagation(brand);
+function placeToolbar() {
+  if (phone.matches) {
+    brandControl.addTo(map);
+  } else {
+    brandControl.remove();
+    brand.classList.remove('leaflet-control');
+    $('#panel').prepend(brand);
+  }
+  if (phone.matches) {
+    toolbarControl.remove();
+    toolbar.classList.remove('leaflet-control');
+    $('#app').insertBefore(toolbar, $('#panel'));
+  } else {
+    toolbarControl.addTo(map);
+  }
+  syncPanelToggle();
+  map.invalidateSize();
+}
+let collapsed = localStorage.getItem('fab:collapsed') === '1';
+function syncPanelToggle() {
+  $('#app').classList.toggle('collapsed', collapsed);
+  const btn = $('#panel-toggle');
+  const what = phone.matches ? 'results' : 'sidebar';
+  btn.setAttribute('aria-expanded', String(!collapsed));
+  btn.title = `${collapsed ? 'Show' : 'Hide'} ${what}`;
+  btn.setAttribute('aria-label', btn.title);
+}
+function setCollapsed(c: boolean) {
+  if (c === collapsed) return;
+  collapsed = c;
+  localStorage.setItem('fab:collapsed', c ? '1' : '0');
+  syncPanelToggle();
+  map.invalidateSize();
+}
+$('#panel-toggle').onclick = () => setCollapsed(!collapsed);
+$('#lists-btn').onclick = () => (state.showLists && !collapsed ? (state.showLists = false, renderResults()) : showListsView());
+phone.addEventListener('change', placeToolbar);
+placeToolbar();
+
+// ---------- about ----------
+let dataGenerated: string | undefined;
+const aboutDlg = $<HTMLDialogElement>('#about');
+function openAbout() {
+  aboutDlg.innerHTML = aboutHtml({ beaches: state.beaches, generated: dataGenerated, units: state.units, repoUrl: REPO_URL, version: VERSION_LINK, nearest: NEAREST, regionKm: REGION_KM });
+  aboutDlg.querySelector('h2')!.id = 'about-title';
+  aboutDlg.querySelector<HTMLButtonElement>('.about-close')!.onclick = () => aboutDlg.close();
+  // In-page links scroll inside the dialog instead of changing the address.
+  aboutDlg.querySelectorAll<HTMLAnchorElement>('.about-nav a').forEach((a) => (a.onclick = (e) => {
+    e.preventDefault();
+    aboutDlg.querySelector(a.getAttribute('href')!)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
+  if (!aboutDlg.open) aboutDlg.showModal();
+  aboutDlg.scrollTop = 0;
+  if (location.hash !== '#about') history.replaceState(null, '', `${location.search}#about`);
+}
+aboutDlg.addEventListener('close', () => { if (location.hash === '#about') history.replaceState(null, '', location.search || location.pathname); });
+aboutDlg.onclick = (e) => { if (e.target === aboutDlg) aboutDlg.close(); };   // backdrop click
+$('#about-btn').onclick = openAbout;
+document.querySelector<HTMLButtonElement>('.about-open')!.onclick = openAbout;
+addEventListener('hashchange', () => { if (location.hash === '#about') openAbout(); });
 
 // ---------- theme ----------
 type Theme = 'auto' | 'light' | 'dark';
@@ -776,10 +1162,10 @@ $('#units').onclick = () => {
   localStorage.setItem('fab:metric', state.units.metric ? '1' : '0');
   rescore();
 };
-function locateDone() { $('#locate .lbl').textContent = 'Use my location'; $('#locate').classList.remove('busy'); }
+function locateDone() { $('#locate').title = 'Use my location'; $('#locate').classList.remove('busy'); }
 $('#locate').onclick = () => {
   if (!navigator.geolocation) { state.error = 'Your browser doesn’t share location. Search for a place instead.'; return renderResults(); }
-  $('#locate .lbl').textContent = 'Locating…'; $('#locate').classList.add('busy');
+  $('#locate').title = 'Locating…'; $('#locate').classList.add('busy');
   navigator.geolocation.getCurrentPosition(
     (p) => { locateDone(); setOrigin({ lat: p.coords.latitude, lon: p.coords.longitude, label: 'you' }, { tz: browserTz }); },
     () => { locateDone(); state.error = 'Couldn’t get your location. Search for a place or click the map.'; renderResults(); },
@@ -795,6 +1181,8 @@ $('#locate').onclick = () => {
     const res = await fetch(`${import.meta.env.BASE_URL}data/beaches.json`);
     const file: BeachFile = await res.json();
     state.beaches = file.beaches;
+    dataGenerated = file.generated;
+    if (location.hash === '#about') openAbout();
     buildDots();
     updateBeachLayer();
     const q = new URLSearchParams(location.search);

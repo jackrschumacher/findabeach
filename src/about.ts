@@ -1,0 +1,166 @@
+// The About page: how scoring works (read from the same tables rank.ts uses), data sources and
+// attribution, source code, and statistics about the beach data.
+
+import type { Beach } from './types.ts';
+import { AREAS } from './regions.ts';
+import { ACTIVITIES, LIMITS, RANGES, WEIGHTS, fmtKm, fmtTemp, fmtWave, fmtWind, type Units } from './rank.ts';
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const ext = (url: string, text: string) => `<a href="${url}" target="_blank" rel="noopener">${text}</a>`;
+
+const TERRITORIES = ['PR', 'VI', 'GU', 'MP', 'AS', 'UM'];
+const OUTSIDE_US = ['VG'];
+
+export interface AboutInput {
+  beaches: Beach[];
+  generated?: string;
+  units: Units;
+  repoUrl: string;
+  version: string;
+  nearest: number;
+  regionKm: number;
+}
+
+export function aboutHtml(a: AboutInput): string {
+  return `
+    <header class="about-head">
+      <h2>About Find a Beach</h2>
+      <button type="button" class="btn ghost about-close" aria-label="Close About">✕</button>
+    </header>
+    <nav class="about-nav" aria-label="On this page">
+      <a href="#about-scoring">Scoring</a><a href="#about-stats">Beach stats</a><a href="#about-data">Data &amp; credits</a><a href="#about-source">Source code</a>
+    </nav>
+    <p>Find a Beach ranks nearby beaches for swimming, snorkeling, surfing or relaxing, using live weather, wave, tide and safety-alert data. It covers the 50 states, DC, the U.S. territories and the British Virgin Islands. It’s free, non-commercial and runs entirely in your browser.</p>
+    <p class="about-warn"><strong>⚠️ Not a substitute for lifeguards or posted flags.</strong> Conditions are forecasts and can be wrong, especially close to shore. When in doubt, don’t go out.</p>
+    ${scoring(a)}
+    ${stats(a)}
+    ${credits(a)}`;
+}
+
+// ---------- scoring ----------
+function bar(weight: number) {
+  return `<span class="wbar" aria-hidden="true"><span style="width:${weight}%"></span></span>`;
+}
+
+function scoring(a: AboutInput): string {
+  const u = a.units;
+  const W = (m: number) => fmtWave(m, u), V = (k: number) => fmtWind(k, u);
+  const rain = `full marks up to ${RANGES.rain[0]}% chance of rain, none at ${RANGES.rain[1]}% or more`;
+  const sky = `full marks up to ${RANGES.cloud[0]}% cloud cover, none at ${RANGES.cloud[1]}%`;
+  const rows: Record<string, [string, string, string][]> = {
+    swim: [
+      ['🌊', 'Waves at the beach', `full marks below ${W(RANGES.swimWave[0])}, none from ${W(RANGES.swimWave[1])}`],
+      ['💨', 'Wind', `full marks below ${V(RANGES.swimWind[0])}, none from ${V(RANGES.swimWind[1])}`],
+      ['🌧️', 'Rain', rain], ['⛅', 'Sky', sky],
+      ['🛟', 'Lifeguards', 'listed in OpenStreetMap: full marks; listed as none: 30%'],
+    ],
+    snorkel: [
+      ['🌊', 'Waves at the beach', `full marks below ${W(RANGES.snorkelWave[0])}, none from ${W(RANGES.snorkelWave[1])}`],
+      ['💨', 'Wind', `full marks below ${V(RANGES.snorkelWind[0])}, none from ${V(RANGES.snorkelWind[1])}`],
+      ['🌧️', 'Rain', rain], ['⛅', 'Sky', sky],
+    ],
+    surf: [
+      ['🌊', 'Swell size at the beach', `nothing below ${W(RANGES.surfSmall)}, rising to full marks from ${W(RANGES.surfGood[0])} to ${W(RANGES.surfGood[1])}, then falling off; ${W(RANGES.surfBig)} or more is a hazard`],
+      ['⏱️', 'Swell period', `full marks at ${RANGES.surfPeriod[0]} s or longer, none at ${RANGES.surfPeriod[1]} s or shorter`],
+      ['💨', 'Wind direction and speed', 'offshore wind scores best, then light wind, cross-shore, and onshore worst'],
+      ['🌧️', 'Rain', rain],
+    ],
+    relax: [
+      ['🌧️', 'Rain', rain], ['⛅', 'Sky', sky],
+      ['💨', 'Wind', `full marks below ${V(RANGES.relaxWind[0])}, none from ${V(RANGES.relaxWind[1])}`],
+      ['🌊', 'Waves at the beach', `full marks below ${W(RANGES.relaxWave[0])}, none from ${W(RANGES.relaxWave[1])}`],
+      ['🌡️', 'Air temperature', `full marks from ${fmtTemp(RANGES.relaxAir[0], u)} to ${fmtTemp(RANGES.relaxAir[1], u)}, half outside that`],
+    ],
+  };
+  const order: Record<string, string[]> = {
+    swim: ['wave', 'wind', 'rain', 'sky', 'lifeguard'], snorkel: ['wave', 'wind', 'rain', 'sky'],
+    surf: ['size', 'period', 'wind', 'rain'], relax: ['rain', 'sky', 'wind', 'wave', 'air'],
+  };
+  const activities = ACTIVITIES.map((act) => {
+    const w = WEIGHTS[act.id] as Record<string, number>;
+    return `<section class="about-act"><h4>${act.icon} ${act.label}</h4><table class="wtable">
+      ${rows[act.id].map(([icon, label, how], i) => { const wt = w[order[act.id][i]]; return `<tr><td class="wi">${icon}</td><td><strong>${label}</strong><br><span class="small">${how}</span></td><td class="wn">${wt}%${bar(wt)}</td></tr>`; }).join('')}
+    </table></section>`;
+  }).join('');
+  return `
+    <h3 id="about-scoring">How beaches are scored</h3>
+    <ol class="about-steps">
+      <li><strong>Pick the beaches.</strong> The ${a.nearest} beaches nearest the place you searched, plus any beaches you’ve saved within ${fmtKm(a.regionKm, u)}. Surfing leaves out lake and river beaches. Opening a saved list ranks just that list.</li>
+      <li><strong>Get the conditions</strong> for the hour you chose: weather and wind from Open-Meteo’s forecast, waves, swell and tide from its marine model, and active National Weather Service alerts.</li>
+      <li><strong>Estimate the waves at the beach.</strong> Offshore forecasts are on a coarse grid, so the app uses which way each beach faces (worked out from the OpenStreetMap coastline). A beach facing straight into the swell gets the full height; one facing away gets 15%. Lake and river beaches have no wave forecast.</li>
+      <li><strong>Check for hazards.</strong> These move a beach out of the top picks into “Not recommended”:
+        <ul>
+          <li>NWS alerts such as rip current, high surf, hurricane or tsunami, when they apply to the coast the beach faces</li>
+          <li>Thunderstorms, or gusts of ${V(LIMITS.gust)} or more</li>
+          <li>For swimming and snorkeling, waves of ${W(LIMITS.swimRough)} or more at the beach; for surfing, ${W(RANGES.surfBig)} or more</li>
+          <li>Beaches marked closed or private in OpenStreetMap</li>
+        </ul></li>
+      <li><strong>Score 0–100</strong> from the factors below, weighted per activity. A factor with no data counts as half marks and shows as “no data”.</li>
+      <li><strong>Adjust for getting there:</strong> minus ${u.metric ? `${LIMITS.kmPenalty} points per km` : `${(LIMITS.kmPenalty / 0.6214).toFixed(2)} points per mile`} away, up to ${LIMITS.maxDistancePenalty} points, and ${LIMITS.otherIslandPenalty} points for a beach on another island.</li>
+    </ol>
+    <p class="small">Scores compare these beaches with each other right now; they aren’t absolute ratings.</p>
+    <div class="about-acts">${activities}</div>`;
+}
+
+// ---------- stats ----------
+function stats(a: AboutInput): string {
+  const bs = a.beaches;
+  if (!bs.length) return `<h3 id="about-stats">Beach stats</h3><p class="empty">The beach list hasn’t loaded.</p>`;
+  const by = new Map<string, { n: number; sea: number; lake: number; guard: number }>();
+  for (const b of bs) {
+    const s = by.get(b.area) ?? { n: 0, sea: 0, lake: 0, guard: 0 };
+    s.n++; if (b.inland) s.lake++; else s.sea++; if (b.lifeguard) s.guard++;
+    by.set(b.area, s);
+  }
+  const sea = bs.filter((b) => !b.inland).length;
+  const max = Math.max(...[...by.values()].map((s) => s.n));
+  const name = (code: string) => AREAS[code]?.name ?? (code === 'US' ? 'Unassigned (no state found)' : code);
+  const pct = (n: number) => `${Math.round((100 * n) / bs.length)}%`;
+  const table = (title: string, codes: string[]) => {
+    const list = codes.filter((c) => by.has(c)).sort((x, y) => by.get(y)!.n - by.get(x)!.n || name(x).localeCompare(name(y)));
+    if (!list.length) return '';
+    const total = list.reduce((t, c) => t + by.get(c)!.n, 0);
+    return `<h4>${title} <span class="small">· ${total.toLocaleString()} beaches in ${list.length}</span></h4>
+      <table class="stable"><thead><tr><th>Name</th><th class="num">Beaches</th><th class="num" title="Sea beaches">🏖️</th><th class="num" title="Lake and river beaches">🏞️</th><th class="abar-h" aria-hidden="true"></th></tr></thead><tbody>
+      ${list.map((c) => { const s = by.get(c)!; return `<tr><td>${esc(name(c))}</td><td class="num">${s.n.toLocaleString()}</td><td class="num">${s.sea.toLocaleString()}</td><td class="num">${s.lake.toLocaleString()}</td>
+        <td class="abar" aria-hidden="true"><span class="sea" style="width:${(100 * s.sea) / max}%"></span><span class="lake" style="width:${(100 * s.lake) / max}%"></span></td></tr>`; }).join('')}
+      </tbody></table>`;
+  };
+  const states = Object.keys(AREAS).filter((c) => !TERRITORIES.includes(c) && !OUTSIDE_US.includes(c));
+  const covered = [...by.keys()].filter((c) => AREAS[c]).length;
+  const generated = a.generated ? new Date(a.generated) : null;
+  return `
+    <h3 id="about-stats">Beach stats</h3>
+    <div class="stat-tiles">
+      <div class="stat"><span class="sv">${bs.length.toLocaleString()}</span><span class="sl">named beaches</span></div>
+      <div class="stat"><span class="sv">${sea.toLocaleString()}</span><span class="sl">🏖️ sea (${pct(sea)})</span></div>
+      <div class="stat"><span class="sv">${(bs.length - sea).toLocaleString()}</span><span class="sl">🏞️ lake &amp; river (${pct(bs.length - sea)})</span></div>
+      <div class="stat"><span class="sv">${covered} <small>of ${Object.keys(AREAS).length}</small></span><span class="sl">states, DC &amp; territories with beaches</span></div>
+      <div class="stat"><span class="sv">${pct(bs.filter((b) => b.zone).length)}</span><span class="sl">📡 in an NWS alert zone</span></div>
+      <div class="stat"><span class="sv">${pct(bs.filter((b) => b.lifeguard !== undefined).length)}</span><span class="sl">🛟 with lifeguard info in OSM</span></div>
+    </div>
+    <p class="small">Only beaches with a name in OpenStreetMap are included.${generated ? ` Beach list built ${generated.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}.` : ''} Missing a beach? Add or name it in ${ext('https://www.openstreetmap.org/', 'OpenStreetMap')} and it’ll appear after a future rebuild.</p>
+    <p class="legend small"><span class="sea"></span> sea beaches <span class="lake"></span> lake and river beaches</p>
+    ${table('States and DC', states)}
+    ${table('U.S. territories', TERRITORIES)}
+    ${table('Outside the U.S.', OUTSIDE_US)}
+    ${table('Other', [...by.keys()].filter((c) => !AREAS[c]))}`;
+}
+
+// ---------- data, credits, source ----------
+function credits(a: AboutInput): string {
+  return `
+    <h3 id="about-data">Data and credits</h3>
+    <ul class="credits">
+      <li><span>🏖️</span><div><strong>Beaches:</strong> © ${ext('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors')}, available under the ${ext('https://opendatacommons.org/licenses/odbl/', 'Open Database License (ODbL)')}. Fetched with the ${ext('https://overpass-api.de/', 'Overpass API')}.</div></li>
+      <li><span>🗺️</span><div><strong>Map tiles:</strong> © ${ext('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors')}, served by the OpenStreetMap Foundation under its ${ext('https://operations.osmfoundation.org/policies/tiles/', 'tile usage policy')}. Map library: ${ext('https://leafletjs.com/', 'Leaflet')} (BSD-2-Clause).</div></li>
+      <li><span>🌤️</span><div><strong>Weather, waves, tides and place search:</strong> ${ext('https://open-meteo.com/', 'Open-Meteo')}, under ${ext('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0')}. Used on its free, non-commercial plan.</div></li>
+      <li><span>📡</span><div><strong>Alerts and forecast zones:</strong> ${ext('https://www.weather.gov/', 'U.S. National Weather Service')} (${ext('https://www.weather.gov/documentation/services-web-api', 'api.weather.gov')}), a U.S. government work in the public domain.</div></li>
+      <li><span>💧</span><div><strong>Water quality:</strong> not measured here. Each beach links to its state or territory’s monitoring program, the ${ext('https://www.epa.gov/beaches', 'EPA')} or the ${ext('https://www.theswimguide.org/', 'Swim Guide')}.</div></li>
+    </ul>
+    <h3 id="about-source">Source code</h3>
+    <p>Find a Beach is open source under the ${ext('https://www.gnu.org/licenses/gpl-3.0.html', 'GPL-3.0')} license. Code, issues and the beach-data build script are on ${ext(a.repoUrl, 'GitHub')}. Found a bug or a wrong beach? ${ext(`${a.repoUrl}/issues`, 'Open an issue')}.</p>
+    <p class="small">Version ${a.version}.</p>
+    <h3>Privacy</h3>
+    <p class="small">No accounts, cookies or tracking. Your location stays in your browser; only beach coordinates go to the weather services, and place searches to Open-Meteo. Saved lists, recent searches and settings stay in this browser’s local storage.</p>`;
+}

@@ -33,6 +33,8 @@ export interface Conditions {
   swellPeriod?: number;
   sst?: number;                          // °C
   tide?: Tide;
+  /** Modelled sea level around this hour, for the tide graph: from 6 h before to 24 h after. */
+  tideCurve?: { times: string[]; levels: (number | null)[]; at: number };
 }
 
 export interface Alert {
@@ -172,6 +174,11 @@ function pick(s: RawSeries, instant: number): Conditions {
       c.swellPeriod = num(m.swell_wave_period?.[i]);
       c.sst = num(m.sea_surface_temperature?.[i]);
       c.tide = tideAt(m, i);
+      const sl = m.sea_level_height_msl as (number | null)[] | undefined;
+      if (sl && c.tide) {
+        const from = Math.max(0, i - 6), to = Math.min(sl.length, i + 25);
+        c.tideCurve = { times: m.time.slice(from, to), levels: sl.slice(from, to).map((v) => num(v ?? undefined) ?? null), at: i - from };
+      }
     }
   }
   return c;

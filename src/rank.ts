@@ -17,7 +17,8 @@ export const ACTIVITIES: { id: Activity; label: string; icon: string }[] = [
   { id: 'relax', label: 'Relax', icon: '⛱️' },
 ];
 
-export interface Reason { text: string; effect: 'good' | 'ok' | 'bad' | 'unknown' }
+/** One thing that affects the score. The app shows icon + short as a chip; text is the full explanation. */
+export interface Reason { text: string; effect: 'good' | 'ok' | 'bad' | 'unknown'; icon: string; short: string }
 
 export interface Ranked {
   beach: Beach;
@@ -95,7 +96,28 @@ function alertCoasts(alerts: Alert[]): string {
 }
 
 // ---------- scoring ----------
-interface Factor { weight: number; value: number | undefined; reason: (v: number) => Reason; unknown: string }
+/**
+ * How much each factor counts, per activity (each row sums to 100). The About page reads these, so the
+ * explanation always matches the code.
+ */
+export const WEIGHTS = {
+  swim: { wave: 45, wind: 15, rain: 15, sky: 10, lifeguard: 15 },
+  snorkel: { wave: 45, wind: 25, rain: 15, sky: 15 },
+  surf: { size: 40, period: 25, wind: 25, rain: 10 },
+  relax: { rain: 35, sky: 25, wind: 20, wave: 10, air: 10 },
+} as const satisfies Record<Activity, Record<string, number>>;
+
+/** Where each factor goes from full marks (first number) to none (second), in metres, km/h, % or seconds. */
+export const RANGES = {
+  rain: [20, 80], cloud: [30, 95],
+  swimWave: [0.4, 1.5], swimWind: [15, 35],
+  snorkelWave: [0.2, 0.9], snorkelWind: [10, 28],
+  relaxWave: [1, 2.5], relaxWind: [18, 40], relaxAir: [24, 32],
+  surfSmall: 0.5, surfGood: [0.9, 2.5], surfBig: 4, surfPeriod: [13, 6],
+} as const;
+/** Hazards that drop a beach out of the top picks. */
+export const LIMITS = { swimRough: 1.8, gust: 60, otherIslandPenalty: 12, kmPenalty: 0.35, maxDistancePenalty: 20 } as const;
+interface Factor { weight: number; value: number | undefined; reason: (v: number) => Reason; unknown: string; icon: string }
 
 function combine(factors: Factor[], reasons: Reason[]): number {
   let total = 0, weights = 0;
@@ -103,7 +125,7 @@ function combine(factors: Factor[], reasons: Reason[]): number {
     weights += f.weight;
     if (f.value === undefined) {
       total += f.weight * 0.5; // unknown counts as middling, and is said out loud
-      reasons.push({ text: f.unknown, effect: 'unknown' });
+      reasons.push({ text: f.unknown, effect: 'unknown', icon: f.icon, short: '?' });
     } else {
       total += f.weight * f.value;
       reasons.push(f.reason(f.value));
@@ -158,103 +180,107 @@ export function rankBeach(
     else hazards.push(`NWS ${a.event} in effect`);
   }
   const cautions: Reason[] = [];
-  if (surferEvents.length) cautions.push({ text: `NWS ${surferEvents.join(' and ')} here: experienced surfers only`, effect: 'bad' });
+  if (surferEvents.length) cautions.push({ text: `NWS ${surferEvents.join(' and ')} here: experienced surfers only`, effect: 'bad', icon: '⚠️', short: 'Experts' });
   if (nearbyEvents.length && !hazards.length)
-    cautions.push({ text: `NWS ${[...new Set(nearbyEvents)].join(' and ')} for nearby ${alertCoasts(alerts)} beaches. This one faces ${compass(beach.facing!)}; still check the posted flags`, effect: 'ok' });
+    cautions.push({ text: `NWS ${[...new Set(nearbyEvents)].join(' and ')} for nearby ${alertCoasts(alerts)} beaches. This one faces ${compass(beach.facing!)}; still check the posted flags`, effect: 'ok', icon: '⚠️', short: 'Nearby' });
 
   if (cond.weatherCode !== undefined && THUNDER.has(cond.weatherCode)) hazards.push('Thunderstorms forecast');
-  if (cond.gust !== undefined && cond.gust >= 60) hazards.push(`Wind gusts to ${fmtWind(cond.gust, u)}`);
-  if ((activity === 'swim' || activity === 'snorkel') && nearshore !== undefined && nearshore >= 1.8)
+  if (cond.gust !== undefined && cond.gust >= LIMITS.gust) hazards.push(`Wind gusts to ${fmtWind(cond.gust, u)}`);
+  if ((activity === 'swim' || activity === 'snorkel') && nearshore !== undefined && nearshore >= LIMITS.swimRough)
     hazards.push(`Rough surf, about ${fmtWave(nearshore, u)} at the beach`);
-  if (activity === 'surf' && nearshore !== undefined && nearshore >= 4) hazards.push(`Very large surf, about ${fmtWave(nearshore, u)}`);
+  if (activity === 'surf' && nearshore !== undefined && nearshore >= RANGES.surfBig) hazards.push(`Very large surf, about ${fmtWave(nearshore, u)}`);
 
   // --- factors per activity ---
   const rain: Factor = {
-    weight: 15, value: cond.rainChance === undefined ? undefined : ramp(cond.rainChance, 20, 80),
-    reason: (v) => ({ text: `${cond.rainChance}% chance of rain`, effect: grade(v) }),
-    unknown: 'Rain chance unknown',
+    weight: 0, value: cond.rainChance === undefined ? undefined : ramp(cond.rainChance, ...RANGES.rain),
+    reason: (v) => ({ text: `${cond.rainChance}% chance of rain`, effect: grade(v), icon: '🌧️', short: `${cond.rainChance}%` }),
+    unknown: 'Rain chance unknown', icon: '🌧️',
   };
   const sky: Factor = {
-    weight: 10, value: cond.cloud === undefined ? undefined : ramp(cond.cloud, 30, 95),
-    reason: (v) => ({ text: cond.cloud! < 30 ? 'Mostly sunny' : cond.cloud! < 70 ? 'Partly cloudy' : 'Cloudy', effect: grade(v) }),
-    unknown: 'Cloud cover unknown',
+    weight: 0, value: cond.cloud === undefined ? undefined : ramp(cond.cloud, ...RANGES.cloud),
+    reason: (v) => ({ text: `${cond.cloud! < 30 ? 'Mostly sunny' : cond.cloud! < 70 ? 'Partly cloudy' : 'Cloudy'} (${Math.round(cond.cloud!)}% cloud cover)`, effect: grade(v),
+      icon: cond.cloud! < 30 ? '☀️' : cond.cloud! < 70 ? '⛅' : '☁️', short: cond.cloud! < 30 ? 'Sunny' : cond.cloud! < 70 ? 'Partly' : 'Cloudy' }),
+    unknown: 'Cloud cover unknown', icon: '⛅',
   };
   const waveText = (v: number, calmWord: string) => ({
     text: `${v >= 0.7 ? calmWord : v >= 0.4 ? 'Some waves' : 'Rough water'}: about ${fmtWave(nearshore!, u)} at the beach` +
       (exposure !== undefined ? (exposure < 0.3 ? ' (sheltered from the swell)' : exposure > 0.7 ? ` (faces the ${compass(dir!)} swell)` : '') : ' (facing unknown, rough estimate)'),
-    effect: grade(v),
+    effect: grade(v), icon: '🌊', short: fmtWave(nearshore!, u),
   });
   const windFactor = (good: number, bad: number, w: number): Factor => ({
     weight: w, value: cond.wind === undefined ? undefined : ramp(cond.wind, good, bad),
-    reason: (v) => ({ text: `${v >= 0.7 ? 'Light' : v >= 0.4 ? 'Moderate' : 'Strong'} wind, ${fmtWind(cond.wind!, u)}${cond.windDir !== undefined ? ' from ' + compass(cond.windDir) : ''}`, effect: grade(v) }),
-    unknown: 'Wind unknown',
+    reason: (v) => ({ text: `${v >= 0.7 ? 'Light' : v >= 0.4 ? 'Moderate' : 'Strong'} wind, ${fmtWind(cond.wind!, u)}${cond.windDir !== undefined ? ' from ' + compass(cond.windDir) : ''}`, effect: grade(v),
+      icon: '💨', short: `${fmtWind(cond.wind!, u)}${cond.windDir !== undefined ? ' ' + compass(cond.windDir) : ''}` }),
+    unknown: 'Wind unknown', icon: '💨',
   });
 
   let factors: Factor[];
   if (activity === 'swim') {
     factors = [
-      { weight: 45, value: nearshore === undefined ? undefined : ramp(nearshore, 0.4, 1.5), reason: (v) => waveText(v, 'Calm water'), unknown: waveUnknown },
-      windFactor(15, 35, 15), rain, sky,
-      { weight: 15, value: beach.lifeguard === undefined ? undefined : beach.lifeguard ? 1 : 0.3,
-        reason: () => ({ text: beach.lifeguard ? 'Lifeguards listed (OpenStreetMap)' : 'No lifeguard listed', effect: beach.lifeguard ? 'good' : 'ok' }),
-        unknown: 'Lifeguard status unknown' },
+      { weight: WEIGHTS.swim.wave, value: nearshore === undefined ? undefined : ramp(nearshore, ...RANGES.swimWave), reason: (v) => waveText(v, 'Calm water'), unknown: waveUnknown, icon: '🌊' },
+      windFactor(...RANGES.swimWind, WEIGHTS.swim.wind), { ...rain, weight: WEIGHTS.swim.rain }, { ...sky, weight: WEIGHTS.swim.sky },
+      { weight: WEIGHTS.swim.lifeguard, value: beach.lifeguard === undefined ? undefined : beach.lifeguard ? 1 : 0.3,
+        reason: () => ({ text: beach.lifeguard ? 'Lifeguards listed (OpenStreetMap)' : 'No lifeguard listed (OpenStreetMap)', effect: beach.lifeguard ? 'good' : 'ok', icon: '🛟', short: beach.lifeguard ? 'Yes' : 'No' }),
+        unknown: 'Lifeguard status unknown (not listed in OpenStreetMap)', icon: '🛟' },
     ];
   } else if (activity === 'snorkel') {
     factors = [
-      { weight: 45, value: nearshore === undefined ? undefined : ramp(nearshore, 0.2, 0.9), reason: (v) => waveText(v, 'Flat water'), unknown: waveUnknown },
-      windFactor(10, 28, 25), rain, { ...sky, weight: 15 },
+      { weight: WEIGHTS.snorkel.wave, value: nearshore === undefined ? undefined : ramp(nearshore, ...RANGES.snorkelWave), reason: (v) => waveText(v, 'Flat water'), unknown: waveUnknown, icon: '🌊' },
+      windFactor(...RANGES.snorkelWind, WEIGHTS.snorkel.wind), { ...rain, weight: WEIGHTS.snorkel.rain }, { ...sky, weight: WEIGHTS.snorkel.sky },
     ];
   } else if (activity === 'surf') {
     const size = nearshore === undefined ? undefined
-      : nearshore < 0.5 ? 0 : nearshore < 0.9 ? (nearshore - 0.5) / 0.4 : nearshore <= 2.5 ? 1 : Math.max(0.3, 1 - (nearshore - 2.5) / 1.5);
+      : nearshore < RANGES.surfSmall ? 0 : nearshore < RANGES.surfGood[0] ? (nearshore - RANGES.surfSmall) / (RANGES.surfGood[0] - RANGES.surfSmall)
+      : nearshore <= RANGES.surfGood[1] ? 1 : Math.max(0.3, 1 - (nearshore - RANGES.surfGood[1]) / (RANGES.surfBig - RANGES.surfGood[1]));
     const period = useSwell ? cond.swellPeriod : cond.wavePeriod;
     let windValue: number | undefined;
-    let windText = '';
+    let windText = '', windShort = '';
     if (cond.wind !== undefined && cond.windDir !== undefined && beach.facing !== null) {
       const on = towardBeach(cond.windDir, beach.facing);
       const kind = on < -0.4 ? 'Offshore' : on > 0.4 ? 'Onshore' : 'Cross-shore';
       windValue = kind === 'Offshore' ? (cond.wind < 30 ? 1 : 0.6) : cond.wind < 8 ? 0.8 : kind === 'Onshore' ? ramp(cond.wind, 8, 30) : ramp(cond.wind, 12, 35);
       windText = `${kind} wind, ${fmtWind(cond.wind, u)}`;
+      windShort = `${fmtWind(cond.wind, u)} ${kind === 'Cross-shore' ? 'cross' : kind === 'Offshore' ? 'off' : 'on'}`;
     }
     factors = [
-      { weight: 40, value: size, unknown: 'Swell size unknown',
+      { weight: WEIGHTS.surf.size, value: size, unknown: 'Swell size unknown', icon: '🌊',
         reason: (v) => ({ text: `${v >= 0.7 ? 'Good size' : nearshore! < 0.9 ? 'Small' : 'Big'}: about ${fmtWave(nearshore!, u)} at the beach` +
-          (exposure !== undefined && exposure < 0.3 ? ' (beach faces away from the swell)' : ''), effect: grade(v) }) },
-      { weight: 25, value: period === undefined ? undefined : ramp(period, 13, 6), unknown: 'Swell period unknown',
-        reason: (v) => ({ text: `${Math.round(period!)} s swell period${v >= 0.7 ? ' (clean, powerful)' : v < 0.4 ? ' (short, choppy)' : ''}`, effect: grade(v) }) },
-      { weight: 25, value: windValue, unknown: beach.facing === null ? 'Wind direction relative to the beach unknown' : 'Wind unknown',
-        reason: (v) => ({ text: windText, effect: grade(v) }) },
-      { ...rain, weight: 10 },
+          (exposure !== undefined && exposure < 0.3 ? ' (beach faces away from the swell)' : ''), effect: grade(v), icon: '🌊', short: fmtWave(nearshore!, u) }) },
+      { weight: WEIGHTS.surf.period, value: period === undefined ? undefined : ramp(period, ...RANGES.surfPeriod), unknown: 'Swell period unknown', icon: '⏱️',
+        reason: (v) => ({ text: `${Math.round(period!)} s swell period${v >= 0.7 ? ' (clean, powerful)' : v < 0.4 ? ' (short, choppy)' : ''}`, effect: grade(v), icon: '⏱️', short: `${Math.round(period!)} s` }) },
+      { weight: WEIGHTS.surf.wind, value: windValue, unknown: beach.facing === null ? 'Wind direction relative to the beach unknown' : 'Wind unknown', icon: '💨',
+        reason: (v) => ({ text: windText, effect: grade(v), icon: '💨', short: windShort }) },
+      { ...rain, weight: WEIGHTS.surf.rain },
     ];
   } else {
     factors = [
-      { ...rain, weight: 35 }, { ...sky, weight: 25 }, windFactor(18, 40, 20),
-      { weight: 10, value: nearshore === undefined ? undefined : ramp(nearshore, 1, 2.5), reason: (v) => waveText(v, 'Gentle waves'), unknown: waveUnknown },
-      { weight: 10, value: cond.air === undefined ? undefined : cond.air >= 24 && cond.air <= 32 ? 1 : 0.5, unknown: 'Air temperature unknown',
-        reason: (v) => ({ text: `Air ${fmtTemp(cond.air!, u)}`, effect: grade(v) }) },
+      { ...rain, weight: WEIGHTS.relax.rain }, { ...sky, weight: WEIGHTS.relax.sky }, windFactor(...RANGES.relaxWind, WEIGHTS.relax.wind),
+      { weight: WEIGHTS.relax.wave, value: nearshore === undefined ? undefined : ramp(nearshore, ...RANGES.relaxWave), reason: (v) => waveText(v, 'Gentle waves'), unknown: waveUnknown, icon: '🌊' },
+      { weight: WEIGHTS.relax.air, value: cond.air === undefined ? undefined : cond.air >= RANGES.relaxAir[0] && cond.air <= RANGES.relaxAir[1] ? 1 : 0.5, unknown: 'Air temperature unknown', icon: '🌡️',
+        reason: (v) => ({ text: `Air ${fmtTemp(cond.air!, u)}`, effect: grade(v), icon: '🌡️', short: fmtTemp(cond.air!, u) }) },
     ];
   }
 
   let score = combine(factors, reasons);
   if (activity === 'surf' && beach.inland) {
     score = 0;
-    reasons.unshift({ text: 'Lake or river beach: no surf forecast', effect: 'bad' });
+    reasons.unshift({ text: 'Lake or river beach: no surf forecast', effect: 'bad', icon: '🏞️', short: 'No surf' });
   }
 
   reasons.push(...cautions);
 
   // --- penalties ---
-  const distPenalty = Math.min(20, distanceKm * 0.35);
-  if (distPenalty >= 2) reasons.push({ text: `${fmtKm(distanceKm, u)} away`, effect: distPenalty > 8 ? 'bad' : 'ok' });
+  const distPenalty = Math.min(LIMITS.maxDistancePenalty, distanceKm * LIMITS.kmPenalty);
+  if (distPenalty >= 2) reasons.push({ text: `${fmtKm(distanceKm, u)} away, which lowers the score a little`, effect: distPenalty > 8 ? 'bad' : 'ok', icon: '🚗', short: fmtKm(distanceKm, u) });
   score -= distPenalty;
   if (otherIsland) {
-    score -= 12;
-    reasons.push({ text: 'On another island: needs a ferry, boat or flight', effect: 'bad' });
+    score -= LIMITS.otherIslandPenalty;
+    reasons.push({ text: 'On another island: needs a ferry, boat or flight', effect: 'bad', icon: '⛴️', short: 'Island' });
   }
-  if (AREAS[beach.area] && !AREAS[beach.area].nws) reasons.push({ text: `NWS alerts don’t cover ${areaName(beach.area)}: check local notices`, effect: 'unknown' });
-  else if (!beach.zone) reasons.push({ text: 'No NWS alert zone found for this beach: check local notices', effect: 'unknown' });
-  else if (allAlerts === null) reasons.push({ text: 'NWS alerts unavailable right now', effect: 'unknown' });
-  if (cond.uv !== undefined && cond.uv >= 8) reasons.push({ text: `UV index ${Math.round(cond.uv)}: very high, use sun protection`, effect: 'ok' });
+  if (AREAS[beach.area] && !AREAS[beach.area].nws) reasons.push({ text: `NWS alerts don’t cover ${areaName(beach.area)}: check local notices`, effect: 'unknown', icon: '📡', short: '?' });
+  else if (!beach.zone) reasons.push({ text: 'No NWS alert zone found for this beach: check local notices', effect: 'unknown', icon: '📡', short: '?' });
+  else if (allAlerts === null) reasons.push({ text: 'NWS alerts unavailable right now', effect: 'unknown', icon: '📡', short: '?' });
+  if (cond.uv !== undefined && cond.uv >= 8) reasons.push({ text: `UV index ${Math.round(cond.uv)}: very high, use sun protection`, effect: 'ok', icon: '🔆', short: `UV ${Math.round(cond.uv)}` });
 
   return { beach, cond, alerts, distanceKm, otherIsland, score: Math.max(0, Math.round(score)), hazards, reasons, nearshoreWave: nearshore, exposure };
 }
