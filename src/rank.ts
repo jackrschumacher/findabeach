@@ -6,6 +6,7 @@
 
 import type { Beach } from './types.ts';
 import type { Alert, Conditions } from './conditions.ts';
+import { AREAS, areaName } from './regions.ts';
 
 export type Activity = 'swim' | 'snorkel' | 'surf' | 'relax';
 
@@ -126,6 +127,7 @@ export function rankBeach(
   const hazards: string[] = [];
   const alerts = beach.zone && allAlerts ? allAlerts.filter((a) => a.zones.includes(beach.zone!)) : [];
   const inWater = activity !== 'relax';
+  const waveUnknown = beach.inland ? 'Lake or river beach: no wave forecast' : 'Wave height unknown';
 
   // --- exposure: how much of the offshore sea reaches this beach ---
   const useSwell = activity === 'surf' && cond.swell !== undefined;
@@ -191,7 +193,7 @@ export function rankBeach(
   let factors: Factor[];
   if (activity === 'swim') {
     factors = [
-      { weight: 45, value: nearshore === undefined ? undefined : ramp(nearshore, 0.4, 1.5), reason: (v) => waveText(v, 'Calm water'), unknown: 'Wave height unknown' },
+      { weight: 45, value: nearshore === undefined ? undefined : ramp(nearshore, 0.4, 1.5), reason: (v) => waveText(v, 'Calm water'), unknown: waveUnknown },
       windFactor(15, 35, 15), rain, sky,
       { weight: 15, value: beach.lifeguard === undefined ? undefined : beach.lifeguard ? 1 : 0.3,
         reason: () => ({ text: beach.lifeguard ? 'Lifeguards listed (OpenStreetMap)' : 'No lifeguard listed', effect: beach.lifeguard ? 'good' : 'ok' }),
@@ -199,7 +201,7 @@ export function rankBeach(
     ];
   } else if (activity === 'snorkel') {
     factors = [
-      { weight: 45, value: nearshore === undefined ? undefined : ramp(nearshore, 0.2, 0.9), reason: (v) => waveText(v, 'Flat water'), unknown: 'Wave height unknown' },
+      { weight: 45, value: nearshore === undefined ? undefined : ramp(nearshore, 0.2, 0.9), reason: (v) => waveText(v, 'Flat water'), unknown: waveUnknown },
       windFactor(10, 28, 25), rain, { ...sky, weight: 15 },
     ];
   } else if (activity === 'surf') {
@@ -227,13 +229,17 @@ export function rankBeach(
   } else {
     factors = [
       { ...rain, weight: 35 }, { ...sky, weight: 25 }, windFactor(18, 40, 20),
-      { weight: 10, value: nearshore === undefined ? undefined : ramp(nearshore, 1, 2.5), reason: (v) => waveText(v, 'Gentle waves'), unknown: 'Wave height unknown' },
+      { weight: 10, value: nearshore === undefined ? undefined : ramp(nearshore, 1, 2.5), reason: (v) => waveText(v, 'Gentle waves'), unknown: waveUnknown },
       { weight: 10, value: cond.air === undefined ? undefined : cond.air >= 24 && cond.air <= 32 ? 1 : 0.5, unknown: 'Air temperature unknown',
         reason: (v) => ({ text: `Air ${fmtTemp(cond.air!, u)}`, effect: grade(v) }) },
     ];
   }
 
   let score = combine(factors, reasons);
+  if (activity === 'surf' && beach.inland) {
+    score = 0;
+    reasons.unshift({ text: 'Lake or river beach: no surf forecast', effect: 'bad' });
+  }
 
   reasons.push(...cautions);
 
@@ -245,7 +251,8 @@ export function rankBeach(
     score -= 12;
     reasons.push({ text: 'On another island: needs a ferry, boat or flight', effect: 'bad' });
   }
-  if (!beach.zone && beach.territory === 'BVI') reasons.push({ text: 'NWS alerts don’t cover the BVI: check local notices', effect: 'unknown' });
+  if (AREAS[beach.area] && !AREAS[beach.area].nws) reasons.push({ text: `NWS alerts don’t cover ${areaName(beach.area)}: check local notices`, effect: 'unknown' });
+  else if (!beach.zone) reasons.push({ text: 'No NWS alert zone found for this beach: check local notices', effect: 'unknown' });
   else if (allAlerts === null) reasons.push({ text: 'NWS alerts unavailable right now', effect: 'unknown' });
   if (cond.uv !== undefined && cond.uv >= 8) reasons.push({ text: `UV index ${Math.round(cond.uv)}: very high, use sun protection`, effect: 'ok' });
 

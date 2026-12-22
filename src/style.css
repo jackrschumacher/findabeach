@@ -105,3 +105,20 @@ a { color: var(--sea); }
   #map { grid-row: 1; }
   #panel { grid-row: 2; border-right: 0; border-top: 1px solid var(--line); }
 }
+
+/* Place / beach search */
+.search { display: flex; gap: 8px; }
+.search input { flex: 1; min-width: 0; font: inherit; font-size: 0.9rem; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: #fff; color: var(--ink); }
+.search input:focus { outline: 2px solid var(--sea); outline-offset: 1px; }
+.hits { list-style: none; margin: -4px 0 0; padding: 4px; background: #fff; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 2px; max-height: 260px; overflow-y: auto; }
+.hits button { width: 100%; text-align: left; font: inherit; font-size: 0.88rem; border: 0; background: none; border-radius: 6px; padding: 6px 8px; cursor: pointer; display: grid; color: var(--ink); }
+.hits button:hover, .hits button:focus { background: var(--sand-2); }
+.hits small { color: var(--muted); font-size: 0.76rem; padding-left: 1.6em; }
+.hits .none { color: var(--muted); font-size: 0.85rem; padding: 6px 8px; }
+
+/* Jump-to-region control on the map */
+.jump select { font: inherit; font-size: 0.85rem; padding: 6px 8px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.2); cursor: pointer; }
+
+/* Lake and river beaches: same umbrella, blue canopy */
+.beach-icon.lake svg path:nth-of-type(2) { fill: #2563eb; }
+.leaflet-tooltip small { color: var(--muted); }

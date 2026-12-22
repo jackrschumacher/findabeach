@@ -1,10 +1,12 @@
 # findabeach
 
-A free, non-commercial beach finder for **Puerto Rico and the Virgin Islands**. It covers:
+A free, non-commercial beach finder for **the United States and its territories**. It covers:
 
-- **Puerto Rico:** the main island plus Culebra, Vieques, Isla de Mona, Desecheo, Caja de Muertos and the La Cordillera cays.
-- **U.S. Virgin Islands:** St. Thomas, St. John, St. Croix, Water Island and Buck Island.
-- **British Virgin Islands:** Tortola, Jost Van Dyke, Virgin Gorda, Anegada and the southern islands.
+- **The 50 states and DC:** ocean beaches, plus lake and river beaches.
+- **The territories:** Puerto Rico (including Culebra, Vieques, Mona and the other outlying islands), the U.S. Virgin Islands, Guam, the Northern Mariana Islands, American Samoa, and Midway, Wake and Palmyra.
+- **The British Virgin Islands,** carried over from the first, Caribbean-only version.
+
+Only beaches with a name in OpenStreetMap are included.
 
 The site finds the beaches nearest you and checks current conditions. Then it ranks them for swimming, snorkeling, surfing, or sun and relaxing, and explains each score.
 
@@ -14,15 +16,16 @@ This is a prototype. It's static files with no backend, made to be hosted on Clo
 
 | Piece | Source |
 |---|---|
-| Beach locations | `public/data/beaches.json`, built from OpenStreetMap by `scripts/build-beaches.ts` |
-| Weather, wind, UV, waves, swell, water temperature, tide | [Open-Meteo](https://open-meteo.com/) forecast and marine APIs, called from the browser |
-| Rip current, surf and storm alerts | [NWS](https://api.weather.gov) active alerts for PR and VI, matched to beaches by forecast zone |
-| Water quality | Links to DRNA (PR), DPNR (USVI) and the BVI government, because there's no reliable live feed |
+| Beach locations | `public/data/beaches.json`: every *named* `natural=beach` in OpenStreetMap, built by `scripts/build-beaches.ts` |
+| Weather, wind, UV, waves, swell, water temperature, tide | [Open-Meteo](https://open-meteo.com/) forecast and marine APIs, called from the browser. Lake and river beaches get weather only. |
+| Place search | Open-Meteo geocoding, limited to the U.S., its territories and the BVI |
+| Rip current, surf and storm alerts | [NWS](https://api.weather.gov) active alerts for the states and territories near you, matched to beaches by NWS public forecast zone |
+| Water quality | Links to the EPA's beach program and Swim Guide, and to DRNA (PR), DPNR (USVI) and the BVI government, because there's no reliable live feed |
 | Map | Leaflet with OpenStreetMap tiles |
 
 ### Ranking (`src/rank.ts`)
 
-1. Take the 20 nearest beaches.
+1. Take the 20 nearest beaches. For surfing, only sea beaches count.
 2. Remove beaches with serious hazards from the top picks and list them under "Not recommended right now". Hazards include:
    - an NWS alert that applies to the beach
    - thunderstorms
@@ -35,6 +38,7 @@ This is a prototype. It's static files with no backend, made to be hosted on Clo
 **Which way each beach faces.** The build script works out the direction each beach faces from the nearest OSM coastline segment. OSM draws coastlines with the land on the left, so the seaward direction is the segment's bearing plus 90°. The app then uses that direction in two ways:
 
 - **Waves at the beach.** It scales the coarse offshore wave forecast by how directly the swell hits the beach. A north swell doesn't reach a south-facing beach.
+- **Lake and river beaches.** A beach with no sea coastline within 1.5 km is marked as a lake or river beach. It gets no ocean wave or tide data, and it's left out of surfing rankings.
 - **Matching NWS alerts.** Alerts cover a whole zone, but their WHERE text usually names the coasts at risk, such as "Northern exposed beaches of Culebra…". An alert only removes a beach whose direction matches. Other beaches in the zone get a caution note instead.
 
 ## Develop
@@ -55,11 +59,19 @@ With Deno, run `deno install`, then `deno run -A npm:vite`.
 npm run data         # or: deno run -A scripts/build-beaches.ts
 ```
 
-The script makes one Overpass query for beaches and named bays. Which way a beach faces and its NWS zone almost never change, so the script reuses those from the existing `public/data/beaches.json`. It computes them only for new or moved beaches, downloading coastline just around those beaches. Run `npm run data -- --full` to recompute everything.
+The script makes one Overpass query for every named beach in the US and its territories. For each new or moved beach it then:
+- downloads the coastline around it, to work out which way it faces (or that it's on a lake or river)
+- asks the NWS which public forecast zone it's in, stepping inland when the beach point sits in the water, which also gives its state
 
-The whole refresh has a 4-minute budget (set `FAB_DATA_BUDGET_S` to change it). Public Overpass servers are often busy, so the script retries and switches between mirrors within that budget.
+Those results almost never change, so they're reused from the existing `public/data/beaches.json` on later runs. Run `npm run data -- --full` to recompute everything.
 
-Unnamed OSM beaches inside a named bay get that bay's name, for example "Magens Bay beach". The detail panel says when a name was made this way.
+The first full build takes a long time, because thousands of beaches each need a coastline and zone lookup. Progress is saved to `scripts/.cache/` after every batch of 80 beaches, so an interrupted run picks up where it stopped. Give it a long time budget:
+
+```sh
+FAB_DATA_BUDGET_S=10800 npm run data
+```
+
+Refreshes on deploy have a 5-minute budget (set `FAB_DATA_BUDGET_S` to change it). Public Overpass servers are often busy, so the script retries and switches between mirrors within that budget.
 
 ## Deploy (Cloudflare)
 
@@ -105,8 +117,10 @@ git push origin main --follow-tags              # pushes the commit and its tag 
 - **Wave forecasts are coarse near shore.** The "at the beach" figure is an estimate based on which way the beach faces, not a measurement.
 - **Beach facing comes from a model.** It can be wrong at headlands, jetties and small coves.
 - **Tides are modelled.** They come from Open-Meteo's `sea_level_height_msl`, not a tide station.
-- **NWS doesn't cover the BVI.** BVI beaches show "check local notices" instead of alerts.
-- **Coverage depends on OpenStreetMap.** Beaches that are missing or unnamed in OSM don't appear, and BVI coverage is thin. You can fix this in OSM, then rerun `npm run data`.
+- **The Great Lakes count as lakes.** OpenStreetMap doesn't draw them as sea coastline, so Great Lakes beaches get no wave forecast and aren't ranked for surfing.
+- **NWS doesn't cover the BVI or the minor outlying islands.** Beaches there show "check local notices" instead of alerts.
+- **Coverage depends on OpenStreetMap.** Beaches that are missing or unnamed in OSM don't appear. You can fix this in OSM, then rerun `npm run data`.
+- **Open-Meteo usage grows with traffic.** Each search fetches forecasts for 20 beaches. If the site gets busy, add a small caching Cloudflare Worker in front of Open-Meteo.
 - **Open-Meteo's free plan is for non-commercial use only.** Adding ads or subscriptions would require a paid plan.
 - **This site doesn't replace lifeguards or posted flags.**
 

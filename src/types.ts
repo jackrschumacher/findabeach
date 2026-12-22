@@ -1,16 +1,18 @@
-import type { Territory } from './islands.ts';
-
 /** One record of public/data/beaches.json, built by scripts/build-beaches.ts. */
 export interface Beach {
   id: string;            // OSM id, e.g. "w60519863"
-  name: string;
+  name: string;          // OSM name: unnamed beaches are left out
   lat: number;
   lon: number;
-  island: string;        // island id from islands.ts
-  territory: Territory;
+  /** State, DC or territory code from regions.ts (e.g. "CA", "PR", "GU", "VG"). */
+  area: string;
+  /** Island id from regions.ts for ferry/boat/flight islands; null on the mainland. */
+  island: string | null;
   /** Compass bearing the beach faces out to sea (0 = north), from OSM coastline. null if unknown. */
   facing: number | null;
-  /** NWS public forecast zone (e.g. "PRZ001"); null outside NWS coverage (the BVI). */
+  /** No sea coastline within 1.5 km: a lake or river beach, so no ocean wave forecast. */
+  inland?: boolean;
+  /** NWS public forecast zone (e.g. "CAZ043"); null outside NWS coverage. */
   zone: string | null;
   surface?: string;
   lifeguard?: boolean;   // OSM supervised=yes/no
@@ -22,8 +24,6 @@ export interface Beach {
   wikidata?: string;
   website?: string;
   altNames?: string[];
-  /** Name taken from the surrounding named bay because the OSM beach itself is unnamed. */
-  derivedName?: boolean;
 }
 
 export interface BeachFile {
