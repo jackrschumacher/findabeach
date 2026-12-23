@@ -1,4 +1,5 @@
-// Beach lists, kept in this browser's localStorage. Nothing is sent anywhere.
+// Beach lists, kept in this browser's localStorage. When signed in, account.ts also syncs
+// them to the user's account through onListsWrite.
 // Each entry keeps the beach's name and position, so it survives a rebuild of the beach data.
 
 export interface ListBeach { id: string; name: string; sub: string; lat: number; lon: number; inland?: boolean }
@@ -8,7 +9,28 @@ const KEY = 'fab:lists';
 const OLD_SAVED_KEY = 'fab:saved';   // single "saved" list from before lists existed
 export const DEFAULT_LIST = 'Favorites';
 
-function write(lists: BeachList[]) { localStorage.setItem(KEY, JSON.stringify(lists)); }
+let writeHook: ((lists: BeachList[]) => void) | null = null;
+/** Called after every local change (not after replaceLists). */
+export const onListsWrite = (fn: typeof writeHook) => { writeHook = fn; };
+
+function write(lists: BeachList[]) {
+  localStorage.setItem(KEY, JSON.stringify(lists));
+  writeHook?.(lists);
+}
+
+/** Replace every list, e.g. with the copy from the user's account. */
+export function replaceLists(lists: BeachList[]) { localStorage.setItem(KEY, JSON.stringify(lists)); }
+
+/** Combine two sets of lists: same id or same name (ignoring case) merge, keeping a's order first. */
+export function mergeLists(a: BeachList[], b: BeachList[]): BeachList[] {
+  const out: BeachList[] = a.map((l) => ({ ...l, beaches: [...l.beaches] }));
+  for (const l of b) {
+    const t = out.find((x) => x.id === l.id) ?? out.find((x) => x.name.toLowerCase() === l.name.toLowerCase());
+    if (!t) { out.push({ ...l, beaches: [...l.beaches] }); continue; }
+    for (const x of l.beaches) if (!t.beaches.some((y) => y.id === x.id)) t.beaches.push(x);
+  }
+  return out;
+}
 
 export function getLists(): BeachList[] {
   let lists: BeachList[] = [];

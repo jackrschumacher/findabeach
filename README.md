@@ -14,6 +14,29 @@ deno run -A scripts/build-beaches.ts                       # refresh public/data
 
 Node equivalents: `npm run dev | build | data | deploy`. Node must be 22.6 or later.
 
+## Accounts (Firebase)
+
+Optional sign-in (Google, email/password) syncs saved lists (`users/{uid}`) and lets visitors with a confirmed email post star ratings and condition reports:
+
+- `beaches/{beach}/reviews/{id}`: `stars` 1–5, optional `name`. Kept indefinitely.
+- `beaches/{beach}/reports/{id}`: `tags` from a fixed set, optional `name`. Shown for 7 days.
+- `users/{uid}/{reviews|reports}/{beach}` = `{ id }`: private pointer to the user's post. Public ids are random, so anonymous posts can't be linked to an account or to each other. One of each per person per beach.
+
+Firebase loads when a beach is opened (to read ratings), when sign-in is opened, or for signed-in visitors. Ratings don't affect the score.
+
+- **Dev** (`vite` dev server) uses the Auth and Firestore emulators under the `demo-findabeach` project, which can't reach the live project. `localhost` is deliberately **not** an authorized domain on the live project.
+- **Prod** uses project `findabeach` with App Check (reCAPTCHA Enterprise, bound to findabeach.org). The web config and site key in `src/firebase.ts` are public by design.
+- The emulators need Java 25+ and `firebase-tools` (run through `npx` or `deno`, not a dependency).
+
+```sh
+deno run -A npm:firebase-tools@16 emulators:start --only auth,firestore --project demo-findabeach   # emulators; UI on :4000
+deno run -A npm:firebase-tools@16 emulators:exec --only firestore --project demo-findabeach \
+  "deno run -A tests/rules.test.ts"                                                              # rules tests
+deno run -A npm:firebase-tools@16 deploy --only firestore:rules --project findabeach              # publish firestore.rules
+```
+
+Node equivalents: `npm run emulators | test:rules | deploy:rules`. `firestore.rules` and `tests/rules.test.ts` are gitignored: keep them locally, and deploy it with `deploy:rules`. Pushing the site doesn't deploy it. Without the file, the emulators and `test:rules` won't start.
+
 ## Beach data: `scripts/build-beaches.ts`
 
 ```sh
@@ -80,6 +103,8 @@ git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin main --follow-tags
 | `src/rank.ts` | Scoring, hazards, matching NWS alerts to which way beaches face |
 | `src/conditions.ts` | Open-Meteo (`timezone=auto`, marine skipped for inland beaches or cells >30 km away), NWS alerts |
 | `src/regions.ts` | Areas, islands, territory boxes, jump regions |
+| `src/account.ts` | Sign-in state, list sync (lazy-loads Firebase) |
+| `src/firebase.ts` | Firebase config, App Check, emulators in dev |
 | `scripts/build-beaches.ts` | Data build |
 
 ## Limitations

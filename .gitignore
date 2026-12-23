@@ -4,3 +4,13 @@ dist/
 *.local
 deno.lock
 scripts/.cache/
+
+# Firebase emulators
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+.firebase/
+
+# Firestore security rules and their tests: kept local, rules deployed with deploy:rules
+firestore.rules
+tests/rules.test.ts

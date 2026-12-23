@@ -4,6 +4,8 @@ import './style.css';
 
 import type { Beach, BeachFile } from './types.ts';
 import { aboutHtml } from './about.ts';
+import { account, beachFeedback, cachedFeedback, checkVerified, myFeedback, postFeedback, removeMine, type Feedback, type Report, type Review } from './account.ts';
+import { deleteAccount, onAccountChange, onListsSynced, resendVerification, resetPassword, signInEmail, signInGoogle, signOut, signUpEmail } from './account.ts';
 import { allSaved, createList, deleteList, getList, getLists, renameList, savedIds, setInList, type ListBeach } from './lists.ts';
 import { AREAS, JUMPS, areaName, findIsland, islandName } from './regions.ts';
 import { loadAlerts, loadConditions, nwsForecastUrl, thisHour, type Alert, type Conditions } from './conditions.ts';
@@ -109,13 +111,7 @@ document.querySelector('#app')!.innerHTML = `
   <aside id="panel">
     <header id="brand" class="brand">
       <h1><span class="logo">${UMBRELLA_SVG}</span> Find a Beach
-        <button id="about-btn" class="theme about-btn" type="button" title="About, scoring and data" aria-label="About, scoring and data">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.4" fill="currentColor"/></svg>
-        </button>
-        <button id="theme" class="theme" type="button"></button>
-        <a class="gh" href="${REPO_URL}" target="_blank" rel="noopener" title="Source code on GitHub" aria-label="Source code on GitHub">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.71 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
-        </a></h1>
+        <button id="acct-btn" class="acct-btn" type="button"></button></h1>
       <p class="sub">United States &amp; territories · ${VERSION_LINK}</p>
     </header>
     <section class="settings row">
@@ -128,10 +124,16 @@ document.querySelector('#app')!.innerHTML = `
       <p>Data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> ·
         <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0) ·
         <a href="https://www.weather.gov/" target="_blank" rel="noopener">NWS</a></p>
-      <button type="button" class="btn about-open">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.4" fill="currentColor"/></svg>
-        About, scoring &amp; data
-      </button>
+      <div class="foot-row">
+        <button type="button" class="btn about-open">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.4" fill="currentColor"/></svg>
+          About, scoring &amp; data
+        </button>
+        <button id="theme" class="btn icon foot-ic" type="button"></button>
+        <a class="btn icon foot-ic" href="${REPO_URL}" target="_blank" rel="noopener" title="Source code on GitHub" aria-label="Source code on GitHub">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.71 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
+        </a>
+      </div>
     </footer>
   </aside>
   <main id="map" aria-label="Map"></main>
@@ -157,6 +159,7 @@ document.querySelector('#app')!.innerHTML = `
     </div>
   </div>
   <dialog id="about" class="about" aria-labelledby="about-title"></dialog>
+  <dialog id="rate" class="rate" aria-labelledby="rate-title"></dialog>
   <dialog id="sdlg" class="sdlg" aria-label="Search for a place or beach">
     <div class="sbar">
       ${SEARCH_SVG}
@@ -1001,7 +1004,8 @@ function renderListsView(el: HTMLElement, err: string) {
   el.innerHTML = `${err}
     <button class="btn ghost back-lists">← Back</button>
     <h2>Your lists</h2>
-    <p class="small">Lists are kept in this browser only. Open one to rank its beaches for the current activity and time, wherever they are.</p>
+    ${accountBox()}
+    <p class="small">Open a list to rank its beaches for the current activity and time, wherever they are.</p>
     ${lists.length ? `<ul class="list lists">${lists.map((l) => `
       <li class="list-row" data-id="${l.id}">
         <button class="list-open"><span class="body"><span class="name">📋 ${esc(l.name)}</span>
@@ -1013,6 +1017,7 @@ function renderListsView(el: HTMLElement, err: string) {
       </li>`).join('')}</ul>` : '<p class="empty">No lists yet. Open a beach and use <strong>☆ Save</strong> to start one.</p>'}
     <form class="newlist"><input name="n" placeholder="New list name" aria-label="New list name" maxlength="60" autocomplete="off"/><button class="btn">Create list</button></form>`;
   el.querySelector<HTMLButtonElement>('.back-lists')!.onclick = () => { state.showLists = false; renderResults(); };
+  wireAccount(el);
   el.querySelectorAll<HTMLElement>('.list-row').forEach((row) => {
     const id = row.dataset.id!;
     row.querySelector<HTMLButtonElement>('.list-open')!.onclick = () => openList(id);
@@ -1044,6 +1049,417 @@ function renderListsView(el: HTMLElement, err: string) {
     const v = (e.target as HTMLFormElement).n.value.trim();
     if (v) { createList(v); renderResults(); }
   };
+}
+
+const RECAPTCHA_NOTE = `Protected by reCAPTCHA: the Google <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Privacy Policy</a> and <a href="https://policies.google.com/terms" target="_blank" rel="noopener">Terms</a> apply.`;
+
+/** Sign-in (or account) box at the top of the lists view. */
+function accountBox(): string {
+  const a = account();
+  if (a.status === 'loading') return `<section class="acct"><p class="small">Connecting to your account…</p></section>`;
+  if (a.status === 'in') return `<section class="acct in">
+      <p class="acct-who"><span aria-hidden="true">☁️</span> Synced to <strong>${esc(a.email ?? 'your account')}</strong></p>
+      ${a.error ? `<p class="notice">${esc(a.error)}</p>` : ''}
+      ${a.password && !a.verified ? `<p class="small">Check your inbox to confirm your email. <button type="button" class="linkbtn acct-resend">Resend email</button></p>` : ''}
+      <div class="row"><button type="button" class="btn acct-out">Sign out</button><button type="button" class="btn ghost acct-del">Delete account</button></div>
+      <p class="acct-msg small" role="status"></p>
+      <p class="small">Signing out removes your lists from this device; they stay in your account. ${RECAPTCHA_NOTE}</p>
+    </section>`;
+  return `<section class="acct">
+      <p class="acct-title"><strong>Sync your lists across devices</strong> <span class="small">optional</span></p>
+      <button type="button" class="btn acct-google">Continue with Google</button>
+      <details class="acct-email"><summary>Use email and password</summary>
+        <form class="emailform">
+          <input name="email" type="email" autocomplete="email" placeholder="Email" aria-label="Email" required/>
+          <input name="pw" type="password" autocomplete="current-password" placeholder="Password (6+ characters)" aria-label="Password"/>
+          <div class="row"><button class="btn primary" value="in">Sign in</button><button class="btn" value="up">Create account</button><button type="button" class="linkbtn acct-forgot">Forgot password?</button></div>
+        </form>
+      </details>
+      <p class="acct-msg small" role="status"></p>
+      <p class="small">Lists you already have here join your account. Signing in stores your email and lists with Google Firebase. ${RECAPTCHA_NOTE}</p>
+    </section>`;
+}
+
+function wireAccount(el: HTMLElement) {
+  const box = el.querySelector<HTMLElement>('.acct');
+  if (!box) return;
+  const msg = (t: string, ok = false) => { const m = box.querySelector<HTMLElement>('.acct-msg'); if (m) { m.textContent = t; m.classList.toggle('ok', ok); } };
+  const busy = async (btn: HTMLButtonElement, fn: () => Promise<string>, done?: string) => {
+    btn.classList.add('busy'); btn.disabled = true; msg('');
+    const err = await fn();
+    if (!btn.isConnected) return;   // signed in or out: the view was redrawn
+    btn.classList.remove('busy'); btn.disabled = false;
+    msg(err || done || '', !err);
+  };
+  const q = <T extends HTMLElement>(sel: string) => box.querySelector<T>(sel);
+  const google = q<HTMLButtonElement>('.acct-google');
+  if (google) google.onclick = () => busy(google, signInGoogle);
+  const form = q<HTMLFormElement>('.emailform');
+  if (form) {
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const btn = (e.submitter as HTMLButtonElement | null) ?? form.querySelector<HTMLButtonElement>('button')!;
+      const email = form.email.value.trim(), pw = form.pw.value;
+      busy(btn, () => (btn.value === 'up' ? signUpEmail(email, pw) : signInEmail(email, pw)));
+    };
+    const forgot = q<HTMLButtonElement>('.acct-forgot')!;
+    forgot.onclick = () => {
+      const email = form.email.value.trim();
+      if (!email) { msg('Enter your email above first.'); form.email.focus(); return; }
+      busy(forgot, () => resetPassword(email), `If there’s an account for ${email}, a reset link is on its way.`);
+    };
+  }
+  const resend = q<HTMLButtonElement>('.acct-resend');
+  if (resend) resend.onclick = () => busy(resend, resendVerification, 'Confirmation email sent.');
+  const out = q<HTMLButtonElement>('.acct-out');
+  if (out) out.onclick = () => busy(out, signOut);
+  const del = q<HTMLButtonElement>('.acct-del');
+  if (del) del.onclick = () => {
+    if (!del.dataset.armed) {
+      del.dataset.armed = '1'; del.textContent = 'Delete account, lists and ratings?'; del.classList.add('armed');
+      setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.textContent = 'Delete account'; del.classList.remove('armed'); } }, 4000);
+      return;
+    }
+    busy(del, deleteAccount);
+  };
+}
+
+const PERSON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4.5 20.5c1.2-4 4.1-6 7.5-6s6.3 2 7.5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+
+/** Header button: "Sign in" when signed out, the account's initial when signed in. */
+function syncAccountButton() {
+  const a = account(), btn = $<HTMLButtonElement>('#acct-btn');
+  const signedIn = a.status === 'in';
+  btn.classList.toggle('in', signedIn);
+  btn.classList.toggle('pending', a.status === 'loading');
+  if (signedIn) {
+    const label = `Account: ${a.email ?? 'signed in'}${a.error ? ' (sync problem)' : ''}`;
+    btn.innerHTML = `<span class="initial">${esc((a.email ?? '?')[0].toUpperCase())}</span>${a.error ? '<span class="dot" aria-hidden="true"></span>' : ''}`;
+    btn.title = label; btn.setAttribute('aria-label', label);
+  } else {
+    btn.innerHTML = `${PERSON_SVG}<span class="txt">Sign in</span>`;
+    btn.title = 'Sign in to sync your lists across devices';
+    btn.setAttribute('aria-label', 'Sign in');
+  }
+}
+$('#acct-btn').onclick = () => {
+  showListsView();
+  const box = $<HTMLElement>('#results .acct');
+  box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  box.classList.remove('flash'); void box.offsetWidth; box.classList.add('flash');
+};
+syncAccountButton();
+
+onAccountChange(() => {
+  syncAccountButton();
+  if (state.showLists) renderResults();
+  const fb = document.querySelector<HTMLElement>('#fb');
+  const b = fb && state.beaches.find((x) => x.id === fb.dataset.beach);
+  if (b) loadFeedback(b);
+  if (rating && rateDlg.open) {
+    const r = rating;
+    myFeedback(r.b.id).then((mine) => { if (rating === r) { r.mine = mine; drawRate(); } });
+  }
+});
+onListsSynced(() => {
+  // With a beach open, only its Save menu needs the new lists; redrawing would close the beach.
+  const b = state.selected ? state.beaches.find((x) => x.id === state.selected) : undefined;
+  const box = b && document.querySelector('.detail .savebox');
+  if (b && box) { box.outerHTML = saveMenu(b); wireSave(b); return; }
+  renderResults();
+});
+
+// ---------- visitor ratings (kept) and condition reports (last 7 days) ----------
+const REPORT_DAYS = 7;
+const REPORT_TAGS = [
+  { id: 'shoes', icon: '🩴', label: 'Needs water shoes' },
+  { id: 'seaweed', icon: '🌿', label: 'Seaweed' },
+  { id: 'jellyfish', icon: '🪼', label: 'Jellyfish' },
+  { id: 'crowded', icon: '👥', label: 'Crowded' },
+];
+/** Report scales, 1–5. Water isn't good-to-bad (surfers want rough), so it's coloured by intensity only. */
+const SCALES = [
+  { id: 'clean', label: 'Cleanliness', words: ['Not rated', 'Very dirty', 'Dirty', 'OK', 'Clean', 'Spotless'] },
+  { id: 'amenities', label: 'Amenities', words: ['Not rated', 'None', 'Basic', 'Decent', 'Good', 'Excellent'],
+    tip: 'Restrooms, parking, food…' },
+  { id: 'water', label: 'Water', words: ['Not rated', 'Glassy', 'Calm', 'Moderate', 'Choppy', 'Rough'] },
+] as const;
+type ScaleId = typeof SCALES[number]['id'];
+
+/** A read-only 5-segment meter for an average; `num` adds the value itself. */
+function meter(id: ScaleId, v: number, n: number, num = false) {
+  const sc = SCALES.find((x) => x.id === id)!, r = Math.round(v);
+  return `<div class="meter-row">
+    <span class="tg-label">${sc.label}</span>
+    <span class="seg5 s-${id}" role="img" aria-label="${sc.label}: ${sc.words[r]} (${v.toFixed(1)} of 5, ${n} report${n === 1 ? '' : 's'})">${[1, 2, 3, 4, 5].map((i) => `<i class="l${i}${i <= r ? ' on' : ''}"></i>`).join('')}</span>
+    <span class="scale-word">${sc.words[r]}${num ? ` <span class="small">${v.toFixed(1)}</span>` : ''}</span>
+  </div>`;
+}
+const tagOf = (id: string) => REPORT_TAGS.find((t) => t.id === id);
+
+const starRow = (v: number) => `<span class="stars" style="--v:${v}" role="img" aria-label="${v % 1 ? v.toFixed(1) : v} out of 5 stars">★★★★★</span>`;
+function ago(t: number) {
+  const m = (Date.now() - t) / 60_000;
+  if (m < 1) return 'just now';
+  if (m < 60) return `${Math.round(m)} min ago`;
+  if (m < 1440) return `${Math.round(m / 60)} h ago`;
+  if (m < 60 * 1440) return `${Math.round(m / 1440)} d ago`;
+  return new Date(t).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+}
+
+let feedbackSeq = 0;
+type Mine = { review?: Review; report?: Report };
+async function loadFeedback(b: Beach, opts: { fresh?: boolean; msg?: string } = {}) {
+  const seq = ++feedbackSeq;
+  const cached = !opts.fresh && cachedFeedback(b.id);
+  if (cached && account().status === 'out') return renderFeedback(b, cached, {}, opts.msg);
+  const [fb, mine] = await Promise.all([beachFeedback(b.id, opts.fresh), myFeedback(b.id)]);
+  if (seq !== feedbackSeq) return;   // a newer load (other beach, sign-in, new post) took over
+  renderFeedback(b, fb, mine, opts.msg);
+}
+
+const reportIsCurrent = (r?: Report) => !!r && Date.now() - r.created < REPORT_DAYS * 86400_000;
+
+/** The ratings card in the beach panel. */
+function renderFeedback(b: Beach, fb: Feedback | string, mine: Mine, msg = '') {
+  const el = document.querySelector<HTMLElement>('#fb');
+  if (!el || el.dataset.beach !== b.id) return;
+  const top = $<HTMLButtonElement>('#fb-top');
+  if (typeof fb === 'string') { el.innerHTML = `<p class="small">${esc(fb)}</p>`; top.hidden = true; return; }
+
+  if (fb.count && fb.avg !== null) {
+    top.hidden = false;
+    top.innerHTML = `${starRow(fb.avg)} <strong>${fb.avg.toFixed(1)}</strong> <span class="small">(${fb.count})</span>`;
+    top.title = top.ariaLabel = `Rated ${fb.avg.toFixed(1)} out of 5 by ${fb.count} visitor${fb.count === 1 ? '' : 's'}. Show ratings.`;
+    top.onclick = () => $('#fb-h').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else top.hidden = true;
+
+  // How many of the last week's reports mention each condition.
+  const tally = new Map<string, number>();
+  for (const r of fb.reports) for (const t of new Set(r.tags)) tally.set(t, (tally.get(t) ?? 0) + 1);
+  const reportTags = [...tally].filter(([t]) => tagOf(t)).sort((a, c) => c[1] - a[1]);
+  const avgOf = (id: ScaleId) => { const v = fb.reports.map((r) => r[id]).filter((x): x is number => !!x); return v.length ? { v: v.reduce((a, c) => a + c, 0) / v.length, n: v.length } : null; };
+  const meters = SCALES.map((sc) => { const a = avgOf(sc.id); return a ? meter(sc.id, a.v, a.n) : ''; }).join('');
+  const overall = SCALES.map((sc) => { const a = fb.overall[sc.id]; return a ? meter(sc.id, a.avg, a.n, true) : ''; }).join('');
+  const overallN = Math.max(0, ...Object.values(fb.overall).map((a) => a!.n));
+  const most = Math.max(1, ...fb.dist);
+
+  el.innerHTML = `
+    <div class="fb-card">
+      ${fb.count && fb.avg !== null ? `
+        <div class="fb-score">
+          <div class="fb-avg">
+            <span class="fb-num">${fb.avg.toFixed(1)}</span>
+            ${starRow(fb.avg)}
+            <span class="small">${fb.count} rating${fb.count === 1 ? '' : 's'}</span>
+          </div>
+          <ul class="fb-bars" aria-label="Ratings by number of stars">${[5, 4, 3, 2, 1].map((n) => `
+            <li aria-label="${n} star${n === 1 ? '' : 's'}: ${fb.dist[n - 1]}"><span aria-hidden="true">${n}</span><span class="bar" aria-hidden="true"><i style="width:${(fb.dist[n - 1] / most) * 100}%"></i></span><span class="small" aria-hidden="true">${fb.dist[n - 1]}</span></li>`).join('')}
+          </ul>
+        </div>` : `
+        <div class="fb-empty">${starRow(0)}<span class="small">No ratings yet. Be the first to rate it.</span></div>`}
+      ${overall ? `
+      <div class="fb-week fb-overall">
+        <p class="fb-sub">Overall <span class="small">all-time averages · ${overallN} report${overallN === 1 ? '' : 's'} ${info('Averages over every condition report for this beach, not just this week. Each person counts once: their latest report.')}</span></p>
+        ${overall}
+      </div>` : ''}
+      <div class="fb-week">
+        <p class="fb-sub">This week ${fb.reports.length ? `<span class="small">${fb.reports.length} report${fb.reports.length === 1 ? '' : 's'} · latest ${ago(fb.reports[0].created)}</span>` : ''}</p>
+        ${fb.reports.length ? `${meters}${reportTags.length
+          ? `<div class="chips fb-tags">${reportTags.map(([t, n]) => `<span>${tagOf(t)!.icon} ${esc(tagOf(t)!.label)}${fb.reports.length > 1 ? ` <b>${n}</b>` : ''}</span>`).join('')}</div>` : ''}`
+          : `<p class="small">No condition reports in the last ${REPORT_DAYS} days.</p>`}
+      </div>
+      ${fb.reviews.length ? `<ul class="fb-list" aria-label="Recent ratings">${fb.reviews.map((r) => `
+        <li>${starRow(r.stars)}<span class="who">${r.name ? esc(r.name) : '<em>Anonymous</em>'}</span><span class="small">${ago(r.updated)}</span></li>`).join('')}</ul>` : ''}
+    </div>
+    <button type="button" class="btn fb-rate">${mine.review
+      ? `<span>Edit your rating</span> ${starRow(mine.review.stars)}`
+      : `<span class="fb-rate-star" aria-hidden="true">★</span> <span>${reportIsCurrent(mine.report) ? 'Rate this beach or update your report' : 'Rate this beach or report conditions'}</span>`}</button>
+    <p class="fb-msg small ok" role="status">${esc(msg)}</p>`;
+  el.querySelector<HTMLButtonElement>('.fb-rate')!.onclick = () => openRate(b, mine);
+}
+
+// ---------- the Rate dialog ----------
+const rateDlg = $<HTMLDialogElement>('#rate');
+let rating: { b: Beach; mine: Mine } | null = null;
+const STAR_WORDS = ['Tap a star to rate', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
+rateDlg.addEventListener('click', (e) => { if (e.target === rateDlg) rateDlg.close(); });   // backdrop
+rateDlg.addEventListener('close', () => { rating = null; });
+
+function openRate(b: Beach, mine: Mine) {
+  rating = { b, mine };
+  drawRate();
+  if (!rateDlg.open) rateDlg.showModal();
+}
+
+/** Redraw the dialog for the current account state (signed out, unconfirmed, or the form). */
+function drawRate() {
+  if (!rating) return;
+  const { b, mine } = rating;
+  const a = account();
+  const head = (kicker: string) => `
+    <header class="rate-head">
+      <div><p class="rate-kicker">${kicker}</p><h2 id="rate-title">${esc(b.name)}</h2></div>
+      <button type="button" class="btn ghost icon rate-close" aria-label="Close">✕</button>
+    </header>`;
+  let body: string;
+  if (a.status === 'loading') body = '<p class="small rate-pad">Connecting to your account…</p>';
+  else if (a.status === 'out') body = `<div class="rate-pad"><p class="rate-lead">Sign in to rate this beach and report conditions. It only takes a moment.</p><div class="rate-acct">${accountBox()}</div></div>`;
+  else if (a.password && !a.verified) body = `<div class="rate-pad">
+      <p class="rate-lead">📧 Confirm your email address to post.</p>
+      <p class="small">We sent a link to <strong>${esc(a.email ?? '')}</strong>. Open it, then come back here.</p>
+      <div class="row"><button type="button" class="btn primary fb-verified">I’ve confirmed it</button><button type="button" class="btn ghost fb-resend">Resend email</button></div>
+      <p class="fb-msg small" role="status"></p></div>`;
+  else body = rateForm(mine, a.name);
+  rateDlg.innerHTML = head(mine.review || reportIsCurrent(mine.report) ? 'Update your post' : 'Rate & report') + body;
+  rateDlg.querySelector<HTMLButtonElement>('.rate-close')!.onclick = () => rateDlg.close();
+  const acct = rateDlg.querySelector<HTMLElement>('.rate-acct');
+  if (acct) wireAccount(acct);
+  wireRate(b, mine);
+}
+
+function rateForm(mine: Mine, accountName?: string): string {
+  const stars = mine.review?.stars ?? 0;
+  const current = reportIsCurrent(mine.report);
+  const on = new Set(current ? mine.report!.tags : []);
+  const prior = mine.review ?? (current ? mine.report : undefined);
+  const as = prior ? (prior.name ? 'name' : 'anon') : localStorage.getItem('fab:postAs');
+  const name = prior?.name ?? localStorage.getItem('fab:postName') ?? accountName ?? '';
+  return `
+    <form class="rate-form">
+      <section class="rate-stars">
+        <div class="starpick" role="radiogroup" aria-label="Your rating">${[1, 2, 3, 4, 5].map((n) =>
+          `<button type="button" role="radio" data-n="${n}" aria-checked="${n === stars}" class="${n <= stars ? 'on' : ''}" aria-label="${n} star${n === 1 ? '' : 's'}: ${STAR_WORDS[n]}">★</button>`).join('')}</div>
+        <p class="star-word${stars ? ' set' : ''}">${STAR_WORDS[stars]}</p>
+      </section>
+      <section class="rate-sec">
+        <h3 class="rate-h">How is it today? <span class="small">Optional · shown for ${REPORT_DAYS} days</span></h3>
+        ${SCALES.map((sc) => { const v = (current && mine.report![sc.id]) || 0; return `
+          <div class="scale" data-scale="${sc.id}">
+            <span class="tg-label" id="sc-${sc.id}"${'tip' in sc ? ` title="${sc.tip}"` : ''}>${sc.label}</span>
+            <div class="seg5 pick s-${sc.id}" role="radiogroup" aria-labelledby="sc-${sc.id}">${[1, 2, 3, 4, 5].map((i) =>
+              `<button type="button" role="radio" data-v="${i}" class="l${i}${i <= v ? ' on' : ''}" aria-checked="${i === v}" aria-label="${sc.words[i]}" title="${sc.words[i]}"></button>`).join('')}</div>
+            <span class="scale-word${v ? ' set' : ''}">${sc.words[v]}</span>
+            <span class="scale-ends" aria-hidden="true"><span>${sc.words[1]}</span>${'tip' in sc ? `<span class="mid">${sc.tip}</span>` : ''}<span>${sc.words[5]}</span></span>
+          </div>`; }).join('')}
+        <div class="tag-group"><span class="tg-label">Heads-up</span>
+          <div class="tagpick">${REPORT_TAGS.map((t) => `<button type="button" class="chip" data-tag="${t.id}" aria-pressed="${on.has(t.id)}">${t.icon} ${esc(t.label)}</button>`).join('')}</div>
+        </div>
+      </section>
+      <section class="rate-sec">
+        <h3 class="rate-h">Show as</h3>
+        <div class="seg" role="radiogroup" aria-label="Show as">
+          <label><input type="radio" name="as" value="name"${as === 'name' ? ' checked' : ''}/><span>👤 My name</span></label>
+          <label><input type="radio" name="as" value="anon"${as === 'anon' ? ' checked' : ''}/><span>🕶️ Anonymous</span></label>
+        </div>
+        <input class="fb-name" value="${esc(name)}" maxlength="40" placeholder="Name to show" aria-label="Name to show"${as === 'name' ? '' : ' hidden'}/>
+        <p class="small">Ratings, reports and names are public. Anonymous posts show no name.</p>
+      </section>
+      <p class="fb-msg small" role="status"></p>
+      <footer class="rate-foot">
+        <div class="rate-rm">
+          ${mine.review ? '<button type="button" class="linkbtn fb-rm" data-kind="reviews">Remove rating</button>' : ''}
+          ${current ? '<button type="button" class="linkbtn fb-rm" data-kind="reports">Remove report</button>' : ''}
+        </div>
+        <button type="button" class="btn rate-cancel">Cancel</button>
+        <button type="submit" class="btn primary fb-post">${prior ? 'Update' : 'Post'}</button>
+      </footer>
+    </form>`;
+}
+
+function wireRate(b: Beach, mine: Mine) {
+  const q = <T extends HTMLElement>(sel: string) => rateDlg.querySelector<T>(sel);
+  const say = (t: string, ok = false) => { const m = q<HTMLElement>('.fb-msg'); if (m) { m.textContent = t; m.classList.toggle('ok', ok); } };
+  const verified = q<HTMLButtonElement>('.fb-verified');
+  if (verified) verified.onclick = async () => { const e = await checkVerified(); if (e) say(e); };
+  const resend = q<HTMLButtonElement>('.fb-resend');
+  if (resend) resend.onclick = async () => { const e = await resendVerification(); say(e || 'Confirmation email sent.', !e); };
+  const form = q<HTMLFormElement>('.rate-form');
+  if (!form) return;
+  q<HTMLButtonElement>('.rate-cancel')!.onclick = () => rateDlg.close();
+  // Any change clears an old "choose…" message.
+  form.addEventListener('click', (e) => { if ((e.target as Element).closest('.starpick, .tagpick, .seg, .seg5')) say(''); });
+  form.addEventListener('input', () => say(''));
+
+  let stars = mine.review?.stars ?? 0;
+  const pick = form.querySelectorAll<HTMLButtonElement>('.starpick button');
+  const word = q<HTMLElement>('.star-word')!;
+  const paint = (n: number) => {
+    pick.forEach((s) => s.classList.toggle('on', Number(s.dataset.n) <= n));
+    word.textContent = STAR_WORDS[n]; word.classList.toggle('set', n > 0);
+  };
+  pick.forEach((s) => {
+    s.onclick = () => { stars = Number(s.dataset.n); pick.forEach((x) => x.setAttribute('aria-checked', String(x === s))); paint(stars); };
+    s.onmouseenter = () => paint(Number(s.dataset.n));
+    s.onmouseleave = () => paint(stars);
+  });
+  form.querySelectorAll<HTMLButtonElement>('.tagpick .chip').forEach((c) => (c.onclick = () => {
+    c.setAttribute('aria-pressed', String(c.getAttribute('aria-pressed') !== 'true'));
+  }));
+  // Scales: tap a step to set it, tap it again to clear.
+  const scale: Record<ScaleId, number> = { clean: 0, amenities: 0, water: 0 };
+  form.querySelectorAll<HTMLElement>('.scale').forEach((row) => {
+    const id = row.dataset.scale as ScaleId, sc = SCALES.find((x) => x.id === id)!;
+    const steps = row.querySelectorAll<HTMLButtonElement>('.seg5 button'), word = row.querySelector<HTMLElement>('.scale-word')!;
+    scale[id] = Number(row.querySelector('[aria-checked="true"]')?.getAttribute('data-v') ?? 0);
+    const paint = (n: number) => {
+      steps.forEach((b) => b.classList.toggle('on', Number(b.dataset.v) <= n));
+      word.textContent = sc.words[n]; word.classList.toggle('set', n > 0);
+    };
+    steps.forEach((b) => {
+      b.onclick = () => {
+        const v = Number(b.dataset.v);
+        scale[id] = scale[id] === v ? 0 : v;
+        steps.forEach((x) => x.setAttribute('aria-checked', String(Number(x.dataset.v) === scale[id])));
+        paint(scale[id]);
+      };
+      b.onmouseenter = () => paint(Number(b.dataset.v));
+      b.onmouseleave = () => paint(scale[id]);
+    });
+  });
+  const nameInput = q<HTMLInputElement>('.fb-name')!;
+  form.querySelectorAll<HTMLInputElement>('input[name="as"]').forEach((r) => (r.onchange = () => {
+    nameInput.hidden = r.value !== 'name';
+    if (r.value === 'name') nameInput.focus();
+  }));
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const post = q<HTMLButtonElement>('.fb-post')!;
+    const tags = [...form.querySelectorAll<HTMLButtonElement>('.tagpick [aria-pressed="true"]')].map((c) => c.dataset.tag!);
+    const as = q<HTMLInputElement>('input[name="as"]:checked')?.value;
+    const name = nameInput.value.trim().replace(/\s+/g, ' ');
+    const reportWas = reportIsCurrent(mine.report) ? mine.report : undefined;
+    const report = { ...Object.fromEntries(SCALES.filter((sc) => scale[sc.id]).map((sc) => [sc.id, scale[sc.id]])), tags };
+    const hasReport = !!(SCALES.some((sc) => scale[sc.id]) || tags.length);
+    if (!stars && !hasReport && !reportWas) return say('Pick a star rating or describe today’s conditions.');
+    if (!as) return say('Choose whether to show your name or post anonymously.');
+    if (as === 'name' && !name) { nameInput.focus(); return say('Enter a name to show, or choose Anonymous.'); }
+    localStorage.setItem('fab:postAs', as);
+    if (as === 'name') localStorage.setItem('fab:postName', name);
+    const shown = as === 'name' ? name : undefined;
+    const sameName = (p?: { name?: string }) => (p?.name ?? undefined) === shown;
+    const p = {
+      stars: stars && (stars !== mine.review?.stars || !sameName(mine.review)) ? stars : undefined,
+      report: hasReport && (!reportWas || SCALES.some((sc) => (scale[sc.id] || undefined) !== reportWas[sc.id])
+        || tags.join() !== reportWas.tags.join() || !sameName(reportWas)) ? report : undefined,
+      removeReport: !hasReport && !!reportWas,
+      name: shown,
+    };
+    if (!p.stars && !p.report && !p.removeReport) return say('Nothing has changed.');
+    post.classList.add('busy'); post.disabled = true; say('');
+    const err = await postFeedback(b.id, p);
+    if (err) { post.classList.remove('busy'); post.disabled = false; return say(err); }
+    rateDlg.close();
+    loadFeedback(b, { fresh: true, msg: 'Thanks! Your post is up.' });
+  };
+  form.querySelectorAll<HTMLButtonElement>('.fb-rm').forEach((x) => (x.onclick = async () => {
+    const kind = x.dataset.kind as 'reviews' | 'reports';
+    const err = await removeMine(kind, b.id);
+    if (err) return say(err);
+    rateDlg.close();
+    loadFeedback(b, { fresh: true, msg: kind === 'reviews' ? 'Your rating was removed.' : 'Your report was removed.' });
+  }));
 }
 
 /** A conditions tile: icon, value and label; tap for the full description. */
@@ -1093,6 +1509,7 @@ function renderDetail(r: Ranked, refreshing = false) {
       </div>
       ${b.altNames?.length ? `<p class="alt">Also: ${b.altNames.map(esc).join(', ')}</p>` : ''}
       <p class="meta">${esc(place(b))}${state.origin && !state.list ? ` · ${fmtKm(r.distanceKm, u)} from ${esc(state.origin.label)}` : ''}</p>
+      <button type="button" id="fb-top" class="fb-top" hidden></button>
 
       <div class="scorebox" style="--c:${scoreColor(r)}">
         <span class="big">${r.hazards.length ? '!' : r.score}</span>
@@ -1131,6 +1548,8 @@ function renderDetail(r: Ranked, refreshing = false) {
       ${tideGraph(c.tideCurve, u, isNow ? 'Now' : fmtTime(state.instant, tz, { hour: 'numeric' }))}` : ''}
 
       ${tags.length ? `<h3>About this beach</h3><p class="chips">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</p>` : ''}
+      <h3 id="fb-h">Visitor ratings ${info(`Star ratings and condition reports from signed-in visitors. Reports count for ${REPORT_DAYS} days; ratings are kept. Neither changes the score above.`)}</h3>
+      <div id="fb" class="fb" data-beach="${esc(b.id)}"><p class="small">Loading ratings…</p></div>
       <h3>Water quality ${info('There’s no reliable live water-quality feed. Check the advisories linked here, and avoid swimming for a day or two after heavy rain, especially near river mouths and storm drains.')}</h3>
       <p class="links">
         <a href="${wq.url}" target="_blank" rel="noopener">💧 ${esc(wq.label)}</a>
@@ -1148,6 +1567,7 @@ function renderDetail(r: Ranked, refreshing = false) {
   $<HTMLButtonElement>('.back').onclick = () => { state.selected = null; syncUrl(); renderResults(); drawRanked(); };
   wireSave(b);
   wireShare(b);
+  loadFeedback(b);
   if (refreshing) {
     $('#panel').scrollTop = scroll;
   } else {
@@ -1252,7 +1672,6 @@ function openAbout() {
 }
 aboutDlg.addEventListener('close', () => { if (location.hash === '#about') history.replaceState(null, '', location.search || location.pathname); });
 aboutDlg.onclick = (e) => { if (e.target === aboutDlg) aboutDlg.close(); };   // backdrop click
-$('#about-btn').onclick = openAbout;
 document.querySelector<HTMLButtonElement>('.about-open')!.onclick = openAbout;
 addEventListener('hashchange', () => { if (location.hash === '#about') openAbout(); });
 

@@ -163,5 +163,6 @@ function credits(a: AboutInput): string {
     <p>Find a Beach is open source under the ${ext('https://www.gnu.org/licenses/gpl-3.0.html', 'GPL-3.0')} license. Code, issues and the beach-data build script are on ${ext(a.repoUrl, 'GitHub')}. Found a bug or a wrong beach? ${ext(`${a.repoUrl}/issues`, 'Open an issue')}.</p>
     <p class="small">Version ${a.version}.</p>
     <h3>Privacy</h3>
-    <p class="small">No accounts, cookies or tracking. Your location stays in your browser; only beach coordinates go to the weather services, and place searches to Open-Meteo. Saved lists, recent searches and settings stay in this browser’s local storage.</p>`;
+    <p class="small">No ads or tracking. Your location stays in your browser; only beach coordinates go to the weather services, and place searches to Open-Meteo. Saved lists, recent searches and settings stay in this browser’s local storage.</p>
+    <p class="small">Accounts are optional. If you sign in (with Google, or an email and password), your email address and saved lists are stored with ${ext('https://firebase.google.com/support/privacy', 'Google Firebase')} so they sync across your devices. Signed-in requests are checked with Google reCAPTCHA. Star ratings and condition reports you post are public, with the name you choose or as Anonymous. You can delete your account, with its lists, ratings and reports, at any time from Your lists.</p>`;
 }
