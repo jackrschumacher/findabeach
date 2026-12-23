@@ -14,7 +14,7 @@ import {
 } from 'firebase/auth';
 import {
   average, collection, connectFirestoreEmulator, count, deleteDoc, doc, getAggregateFromServer, getDoc, getDocs,
-  getFirestore, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, Timestamp, where, writeBatch,
+  initializeFirestore, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, Timestamp, where, writeBatch,
 } from 'firebase/firestore';
 import type { BeachList } from './lists.ts';
 
@@ -38,7 +38,8 @@ if (!DEV) {
   initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(RECAPTCHA_KEY), isTokenAutoRefreshEnabled: true });
 }
 const auth = getAuth(app);
-const db = getFirestore(app);
+// Optional fields left undefined (e.g. a saved beach's `inland`) are dropped rather than failing the save.
+const db = initializeFirestore(app, { ignoreUndefinedProperties: true });
 if (DEV) {
   const host = location.hostname;   // so a phone on the LAN (vite --host) reaches the emulators too
   connectAuthEmulator(auth, `http://${host}:9099`, { disableWarnings: true });
@@ -118,14 +119,15 @@ export interface Review { stars: number; name?: string; updated: number }
  *  water 1–5 (glassy → rough), heads-up tags. */
 export const SCALE_IDS = ['clean', 'amenities', 'water'] as const;
 export type ScaleId = typeof SCALE_IDS[number];
-export interface ReportData { clean?: number; amenities?: number; water?: number; tags: string[] }
+export interface ReportData { clean?: number; amenities?: number; water?: number; parking?: number; tags: string[] }   // parking: estimated spots, 0 = none
+export const MAX_PARKING = 2000;
 export interface Report extends ReportData { name?: string; created: number }
-const toReport = (x: Record<string, any>): Report => ({ clean: x.clean, amenities: x.amenities, water: x.water, tags: x.tags ?? [], name: x.name, created: ms(x.created) });
+const toReport = (x: Record<string, any>): Report => ({ clean: x.clean, amenities: x.amenities, water: x.water, parking: x.parking, tags: x.tags ?? [], name: x.name, created: ms(x.created) });
 export interface Feedback {
   avg: number | null; count: number; dist: number[];   // dist[0] = 1-star count
   reviews: Review[];
   reports: Report[];                                    // last REPORT_DAYS days
-  overall: Partial<Record<ScaleId, { avg: number; n: number }>>;   // every report on record (one per person)
+  overall: Partial<Record<ScaleId | 'parking', { avg: number; n: number }>>;   // every report on record (one per person)
 }
 
 const ms = (t: unknown) => (t instanceof Timestamp ? t.toMillis() : Date.now());
@@ -138,7 +140,7 @@ export async function getFeedback(beach: string): Promise<Feedback> {
     Promise.all([1, 2, 3, 4, 5].map((n) => getAggregateFromServer(query(reviews, where('stars', '==', n)), { n: count() }).then((a) => a.data().n))),
     getDocs(query(reviews, orderBy('updated', 'desc'), limit(5))),
     getDocs(query(reports, where('created', '>=', since), orderBy('created', 'desc'), limit(50))),
-    Promise.all(SCALE_IDS.map((id) => getAggregateFromServer(query(reports, where(id, '>=', 1)), { n: count(), avg: average(id) })
+    Promise.all([...SCALE_IDS, 'parking' as const].map((id) => getAggregateFromServer(query(reports, where(id, '>=', id === 'parking' ? 0 : 1)), { n: count(), avg: average(id) })
       .then((a) => [id, a.data()] as const))),
   ]);
   const total = dist.reduce((a, c) => a + c, 0);
@@ -189,6 +191,7 @@ export const saveReview = (beach: string, stars: number, name?: string) =>
 export const saveReport = (beach: string, r: ReportData, name?: string) =>
   putFeedback('reports', beach, {
     ...Object.fromEntries(SCALE_IDS.filter((id) => r[id]).map((id) => [id, r[id]])), ...(r.tags.length ? { tags: r.tags } : {}),
+    ...(r.parking !== undefined ? { parking: r.parking } : {}),
     ...(name ? { name } : {}), created: serverTimestamp(),
   });
 

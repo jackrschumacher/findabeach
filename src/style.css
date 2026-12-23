@@ -602,3 +602,15 @@ div.card .ic .ic-i { font-size: 0.9rem; }
 .scale-ends .mid { flex: 1; text-align: center; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fb-overall .fb-sub .small { display: inline-flex; align-items: center; gap: 4px; }
 .meter-row .scale-word .small { font-weight: 400; margin-left: 2px; }
+.park-in { display: flex; }
+.fb-parking { width: 100%; max-width: 180px; font: inherit; font-size: 0.9rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.fb-parking:focus-visible { outline: 2px solid var(--sea); outline-offset: -1px; }
+.park-val { font-size: 0.85rem; font-weight: 600; }
+@media (max-width: 760px) { .park-row .park-in { grid-column: 1 / -1; } .fb-parking { max-width: none; } }
+@media (pointer: coarse) { .fb-parking { font-size: 16px; } }
+.meter-row .scale-word.small { font-weight: 400; color: var(--muted); }
+.park-in { align-items: center; gap: 10px; flex-wrap: wrap; }
+.park-none { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; white-space: nowrap; cursor: pointer; }
+.park-none input { width: 18px; height: 18px; accent-color: var(--sea); margin: 0; }
+.fb-parking:disabled { opacity: 0.5; cursor: not-allowed; }
+@media (max-width: 760px) { .fb-parking { flex: 1; min-width: 0; } }

@@ -1181,10 +1181,25 @@ const REPORT_TAGS = [
 const SCALES = [
   { id: 'clean', label: 'Cleanliness', words: ['Not rated', 'Very dirty', 'Dirty', 'OK', 'Clean', 'Spotless'] },
   { id: 'amenities', label: 'Amenities', words: ['Not rated', 'None', 'Basic', 'Decent', 'Good', 'Excellent'],
-    tip: 'Restrooms, parking, food…' },
+    tip: 'Restrooms, showers, food…' },
   { id: 'water', label: 'Water', words: ['Not rated', 'Glassy', 'Calm', 'Moderate', 'Choppy', 'Rough'] },
 ] as const;
 type ScaleId = typeof SCALES[number]['id'];
+
+const MAX_PARKING = 2000;
+/** "about 40 spots", rounded more coarsely as the estimate grows. */
+function fmtSpots(v: number) {
+  if (v < 0.5) return 'No parking';
+  const r = v < 20 ? Math.round(v) : v < 100 ? Math.round(v / 5) * 5 : Math.round(v / 10) * 10;
+  return `about ${r.toLocaleString()} spot${r === 1 ? '' : 's'}`;
+}
+function parkingRow(v: number, n: number) {
+  return `<div class="meter-row">
+    <span class="tg-label">Parking</span>
+    <span class="park-val" aria-label="Parking: ${fmtSpots(v)}, from ${n} report${n === 1 ? '' : 's'}"><span aria-hidden="true">🅿️</span> ${fmtSpots(v)}</span>
+    <span class="scale-word small">${n} report${n === 1 ? '' : 's'}</span>
+  </div>`;
+}
 
 /** A read-only 5-segment meter for an average; `num` adds the value itself. */
 function meter(id: ScaleId, v: number, n: number, num = false) {
@@ -1239,8 +1254,11 @@ function renderFeedback(b: Beach, fb: Feedback | string, mine: Mine, msg = '') {
   for (const r of fb.reports) for (const t of new Set(r.tags)) tally.set(t, (tally.get(t) ?? 0) + 1);
   const reportTags = [...tally].filter(([t]) => tagOf(t)).sort((a, c) => c[1] - a[1]);
   const avgOf = (id: ScaleId) => { const v = fb.reports.map((r) => r[id]).filter((x): x is number => !!x); return v.length ? { v: v.reduce((a, c) => a + c, 0) / v.length, n: v.length } : null; };
-  const meters = SCALES.map((sc) => { const a = avgOf(sc.id); return a ? meter(sc.id, a.v, a.n) : ''; }).join('');
-  const overall = SCALES.map((sc) => { const a = fb.overall[sc.id]; return a ? meter(sc.id, a.avg, a.n, true) : ''; }).join('');
+  const parkWeek = fb.reports.map((r) => r.parking).filter((x): x is number => x !== undefined);
+  const meters = SCALES.map((sc) => { const a = avgOf(sc.id); return a ? meter(sc.id, a.v, a.n) : ''; }).join('')
+    + (parkWeek.length ? parkingRow(parkWeek.reduce((a, c) => a + c, 0) / parkWeek.length, parkWeek.length) : '');
+  const overall = SCALES.map((sc) => { const a = fb.overall[sc.id]; return a ? meter(sc.id, a.avg, a.n, true) : ''; }).join('')
+    + (fb.overall.parking ? parkingRow(fb.overall.parking.avg, fb.overall.parking.n) : '');
   const overallN = Math.max(0, ...Object.values(fb.overall).map((a) => a!.n));
   const most = Math.max(1, ...fb.dist);
 
@@ -1326,14 +1344,14 @@ function rateForm(mine: Mine, accountName?: string): string {
   const as = prior ? (prior.name ? 'name' : 'anon') : localStorage.getItem('fab:postAs');
   const name = prior?.name ?? localStorage.getItem('fab:postName') ?? accountName ?? '';
   return `
-    <form class="rate-form">
+    <form class="rate-form" novalidate>
       <section class="rate-stars">
         <div class="starpick" role="radiogroup" aria-label="Your rating">${[1, 2, 3, 4, 5].map((n) =>
           `<button type="button" role="radio" data-n="${n}" aria-checked="${n === stars}" class="${n <= stars ? 'on' : ''}" aria-label="${n} star${n === 1 ? '' : 's'}: ${STAR_WORDS[n]}">★</button>`).join('')}</div>
         <p class="star-word${stars ? ' set' : ''}">${STAR_WORDS[stars]}</p>
       </section>
       <section class="rate-sec">
-        <h3 class="rate-h">How is it today? <span class="small">Optional · shown for ${REPORT_DAYS} days</span></h3>
+        <h3 class="rate-h">How is it today? <span class="small">All optional · shown for ${REPORT_DAYS} days</span></h3>
         ${SCALES.map((sc) => { const v = (current && mine.report![sc.id]) || 0; return `
           <div class="scale" data-scale="${sc.id}">
             <span class="tg-label" id="sc-${sc.id}"${'tip' in sc ? ` title="${sc.tip}"` : ''}>${sc.label}</span>
@@ -1342,6 +1360,18 @@ function rateForm(mine: Mine, accountName?: string): string {
             <span class="scale-word${v ? ' set' : ''}">${sc.words[v]}</span>
             <span class="scale-ends" aria-hidden="true"><span>${sc.words[1]}</span>${'tip' in sc ? `<span class="mid">${sc.tip}</span>` : ''}<span>${sc.words[5]}</span></span>
           </div>`; }).join('')}
+        ${(() => {
+          const was = current ? mine.report!.parking : undefined, none = was === 0, pv = was ? String(was) : '';
+          return `
+        <div class="scale park-row">
+          <label class="tg-label" for="fb-parking">Parking</label>
+          <div class="park-in">
+            <input id="fb-parking" class="fb-parking" type="number" inputmode="numeric" min="1" max="${MAX_PARKING}" step="1" placeholder="Estimated spots" value="${pv}"${none ? ' disabled' : ''}/>
+            <label class="park-none"><input type="checkbox" class="fb-noparking"${none ? ' checked' : ''}/> No parking</label>
+          </div>
+          <span class="scale-word${pv || none ? ' set' : ''}">${none ? 'No parking' : pv ? fmtSpots(Number(pv)).replace('about ', '~') : 'Not rated'}</span>
+          <span class="scale-ends" aria-hidden="true"><span>A rough count is fine</span></span>
+        </div>`; })()}
         <div class="tag-group"><span class="tg-label">Heads-up</span>
           <div class="tagpick">${REPORT_TAGS.map((t) => `<button type="button" class="chip" data-tag="${t.id}" aria-pressed="${on.has(t.id)}">${t.icon} ${esc(t.label)}</button>`).join('')}</div>
         </div>
@@ -1417,6 +1447,19 @@ function wireRate(b: Beach, mine: Mine) {
       b.onmouseleave = () => paint(scale[id]);
     });
   });
+  const parkInput = q<HTMLInputElement>('.fb-parking')!, noParking = q<HTMLInputElement>('.fb-noparking')!;
+  const parkWord = parkInput.closest('.scale')!.querySelector<HTMLElement>('.scale-word')!;
+  parkInput.oninput = () => {
+    const v = parkInput.value.trim(), n = Number(v);
+    const valid = v !== '' && Number.isInteger(n) && n >= 0 && n <= MAX_PARKING;
+    parkWord.textContent = v === '' ? 'Not rated' : valid ? fmtSpots(n).replace('about ', '~') : 'Whole number, 1–2,000';
+    parkWord.classList.toggle('set', valid);
+  };
+  noParking.onchange = () => {
+    parkInput.disabled = noParking.checked;
+    if (noParking.checked) { parkInput.value = ''; parkWord.textContent = 'No parking'; parkWord.classList.add('set'); say(''); }
+    else { parkInput.oninput!(new Event('input')); parkInput.focus(); }
+  };
   const nameInput = q<HTMLInputElement>('.fb-name')!;
   form.querySelectorAll<HTMLInputElement>('input[name="as"]').forEach((r) => (r.onchange = () => {
     nameInput.hidden = r.value !== 'name';
@@ -1430,8 +1473,12 @@ function wireRate(b: Beach, mine: Mine) {
     const as = q<HTMLInputElement>('input[name="as"]:checked')?.value;
     const name = nameInput.value.trim().replace(/\s+/g, ' ');
     const reportWas = reportIsCurrent(mine.report) ? mine.report : undefined;
-    const report = { ...Object.fromEntries(SCALES.filter((sc) => scale[sc.id]).map((sc) => [sc.id, scale[sc.id]])), tags };
-    const hasReport = !!(SCALES.some((sc) => scale[sc.id]) || tags.length);
+    const pv = parkInput.value.trim(), parking = noParking.checked ? 0 : pv === '' ? undefined : Number(pv);
+    if (parking !== undefined && !(Number.isInteger(parking) && parking >= 0 && parking <= MAX_PARKING)) {
+      parkInput.focus(); return say('Parking: enter a whole number up to 2,000, tick “No parking”, or leave it blank.');
+    }
+    const report = { ...Object.fromEntries(SCALES.filter((sc) => scale[sc.id]).map((sc) => [sc.id, scale[sc.id]])), ...(parking !== undefined ? { parking } : {}), tags };
+    const hasReport = !!(SCALES.some((sc) => scale[sc.id]) || parking !== undefined || tags.length);
     if (!stars && !hasReport && !reportWas) return say('Pick a star rating or describe today’s conditions.');
     if (!as) return say('Choose whether to show your name or post anonymously.');
     if (as === 'name' && !name) { nameInput.focus(); return say('Enter a name to show, or choose Anonymous.'); }
@@ -1441,7 +1488,7 @@ function wireRate(b: Beach, mine: Mine) {
     const sameName = (p?: { name?: string }) => (p?.name ?? undefined) === shown;
     const p = {
       stars: stars && (stars !== mine.review?.stars || !sameName(mine.review)) ? stars : undefined,
-      report: hasReport && (!reportWas || SCALES.some((sc) => (scale[sc.id] || undefined) !== reportWas[sc.id])
+      report: hasReport && (!reportWas || SCALES.some((sc) => (scale[sc.id] || undefined) !== reportWas[sc.id]) || parking !== reportWas.parking
         || tags.join() !== reportWas.tags.join() || !sameName(reportWas)) ? report : undefined,
       removeReport: !hasReport && !!reportWas,
       name: shown,
