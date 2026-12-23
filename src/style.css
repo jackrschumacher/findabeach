@@ -614,3 +614,24 @@ div.card .ic .ic-i { font-size: 0.9rem; }
 .park-none input { width: 18px; height: 18px; accent-color: var(--sea); margin: 0; }
 .fb-parking:disabled { opacity: 0.5; cursor: not-allowed; }
 @media (max-width: 760px) { .fb-parking { flex: 1; min-width: 0; } }
+
+/* Rate dialog on desktop: compact enough to fit without a scroll bar */
+@media (min-width: 761px) {
+  .rate { width: min(580px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); scrollbar-width: none; }
+  .rate::-webkit-scrollbar { display: none; }   /* still scrolls on very short windows; header and Post stay pinned */
+  .rate-head { padding: 12px 14px 10px 20px; }
+  .rate-head h2 { font-size: 1.1rem; }
+  .rate-stars { padding: 10px 20px 6px; }
+  .starpick button { font-size: 2.1rem; min-height: 44px; }
+  .rate-sec { padding: 10px 20px; gap: 8px; }
+  .seg5.pick > button { height: 24px; }
+  .scale-ends { margin-top: -7px; }
+  .as-sec { grid-template-columns: 86px 1fr; align-items: center; column-gap: 10px; }
+  .as-sec .rate-h { grid-column: 1; }
+  .as-sec .seg, .as-sec .fb-name { grid-column: 2; }
+  .as-sec > p { grid-column: 1 / -1; }
+  .rate-foot { padding: 10px 20px; }
+  .rate-form > .fb-msg { padding: 0 20px 8px; }
+}
+.rate-prev { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 10px 20px; font-size: 0.82rem; line-height: 1.4; background: var(--note-bg); border-bottom: 1px solid var(--line); }
+.rp-old { display: block; margin-top: 2px; color: var(--muted); }

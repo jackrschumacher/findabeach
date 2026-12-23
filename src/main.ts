@@ -1172,7 +1172,7 @@ onListsSynced(() => {
 // ---------- visitor ratings (kept) and condition reports (last 7 days) ----------
 const REPORT_DAYS = 7;
 const REPORT_TAGS = [
-  { id: 'shoes', icon: '🩴', label: 'Needs water shoes' },
+  { id: 'shoes', icon: '🩴', label: 'Water shoes' },
   { id: 'seaweed', icon: '🌿', label: 'Seaweed' },
   { id: 'jellyfish', icon: '🪼', label: 'Jellyfish' },
   { id: 'crowded', icon: '👥', label: 'Crowded' },
@@ -1292,7 +1292,7 @@ function renderFeedback(b: Beach, fb: Feedback | string, mine: Mine, msg = '') {
     </div>
     <button type="button" class="btn fb-rate">${mine.review
       ? `<span>Edit your rating</span> ${starRow(mine.review.stars)}`
-      : `<span class="fb-rate-star" aria-hidden="true">★</span> <span>${reportIsCurrent(mine.report) ? 'Rate this beach or update your report' : 'Rate this beach or report conditions'}</span>`}</button>
+      : `<span class="fb-rate-star" aria-hidden="true">★</span> <span>${mine.report ? 'Rate this beach or update your report' : 'Rate this beach or report conditions'}</span>`}</button>
     <p class="fb-msg small ok" role="status">${esc(msg)}</p>`;
   el.querySelector<HTMLButtonElement>('.fb-rate')!.onclick = () => openRate(b, mine);
 }
@@ -1329,7 +1329,7 @@ function drawRate() {
       <div class="row"><button type="button" class="btn primary fb-verified">I’ve confirmed it</button><button type="button" class="btn ghost fb-resend">Resend email</button></div>
       <p class="fb-msg small" role="status"></p></div>`;
   else body = rateForm(mine, a.name);
-  rateDlg.innerHTML = head(mine.review || reportIsCurrent(mine.report) ? 'Update your post' : 'Rate & report') + body;
+  rateDlg.innerHTML = head(mine.review || mine.report ? 'Update your post' : 'Rate & report') + body;
   rateDlg.querySelector<HTMLButtonElement>('.rate-close')!.onclick = () => rateDlg.close();
   const acct = rateDlg.querySelector<HTMLElement>('.rate-acct');
   if (acct) wireAccount(acct);
@@ -1338,13 +1338,16 @@ function drawRate() {
 
 function rateForm(mine: Mine, accountName?: string): string {
   const stars = mine.review?.stars ?? 0;
-  const current = reportIsCurrent(mine.report);
-  const on = new Set(current ? mine.report!.tags : []);
-  const prior = mine.review ?? (current ? mine.report : undefined);
+  // Everything from the last post is filled in, however old, so it can be changed rather than re-entered.
+  const last = mine.report, current = reportIsCurrent(last);
+  const on = new Set(last?.tags ?? []);
+  const prior = mine.review ?? last;
+  const when = Math.max(mine.review?.updated ?? 0, last?.created ?? 0);
   const as = prior ? (prior.name ? 'name' : 'anon') : localStorage.getItem('fab:postAs');
   const name = prior?.name ?? localStorage.getItem('fab:postName') ?? accountName ?? '';
   return `
     <form class="rate-form" novalidate>
+      ${prior ? `<p class="rate-prev"><span aria-hidden="true">✏️</span> <span>Editing your post from <strong>${ago(when)}</strong>. Your answers are filled in below.${last && !current ? ` <span class="rp-old">Your report is older than ${REPORT_DAYS} days, so it’s no longer shown; post it again to bring it back.</span>` : ''}</span></p>` : ''}
       <section class="rate-stars">
         <div class="starpick" role="radiogroup" aria-label="Your rating">${[1, 2, 3, 4, 5].map((n) =>
           `<button type="button" role="radio" data-n="${n}" aria-checked="${n === stars}" class="${n <= stars ? 'on' : ''}" aria-label="${n} star${n === 1 ? '' : 's'}: ${STAR_WORDS[n]}">★</button>`).join('')}</div>
@@ -1352,7 +1355,7 @@ function rateForm(mine: Mine, accountName?: string): string {
       </section>
       <section class="rate-sec">
         <h3 class="rate-h">How is it today? <span class="small">All optional · shown for ${REPORT_DAYS} days</span></h3>
-        ${SCALES.map((sc) => { const v = (current && mine.report![sc.id]) || 0; return `
+        ${SCALES.map((sc) => { const v = last?.[sc.id] || 0; return `
           <div class="scale" data-scale="${sc.id}">
             <span class="tg-label" id="sc-${sc.id}"${'tip' in sc ? ` title="${sc.tip}"` : ''}>${sc.label}</span>
             <div class="seg5 pick s-${sc.id}" role="radiogroup" aria-labelledby="sc-${sc.id}">${[1, 2, 3, 4, 5].map((i) =>
@@ -1361,22 +1364,21 @@ function rateForm(mine: Mine, accountName?: string): string {
             <span class="scale-ends" aria-hidden="true"><span>${sc.words[1]}</span>${'tip' in sc ? `<span class="mid">${sc.tip}</span>` : ''}<span>${sc.words[5]}</span></span>
           </div>`; }).join('')}
         ${(() => {
-          const was = current ? mine.report!.parking : undefined, none = was === 0, pv = was ? String(was) : '';
+          const was = last?.parking, none = was === 0, pv = was ? String(was) : '';
           return `
         <div class="scale park-row">
           <label class="tg-label" for="fb-parking">Parking</label>
           <div class="park-in">
-            <input id="fb-parking" class="fb-parking" type="number" inputmode="numeric" min="1" max="${MAX_PARKING}" step="1" placeholder="Estimated spots" value="${pv}"${none ? ' disabled' : ''}/>
+            <input id="fb-parking" class="fb-parking" type="number" inputmode="numeric" min="1" max="${MAX_PARKING}" step="1" placeholder="Estimated spots" title="A rough count is fine" value="${pv}"${none ? ' disabled' : ''}/>
             <label class="park-none"><input type="checkbox" class="fb-noparking"${none ? ' checked' : ''}/> No parking</label>
           </div>
           <span class="scale-word${pv || none ? ' set' : ''}">${none ? 'No parking' : pv ? fmtSpots(Number(pv)).replace('about ', '~') : 'Not rated'}</span>
-          <span class="scale-ends" aria-hidden="true"><span>A rough count is fine</span></span>
         </div>`; })()}
         <div class="tag-group"><span class="tg-label">Heads-up</span>
           <div class="tagpick">${REPORT_TAGS.map((t) => `<button type="button" class="chip" data-tag="${t.id}" aria-pressed="${on.has(t.id)}">${t.icon} ${esc(t.label)}</button>`).join('')}</div>
         </div>
       </section>
-      <section class="rate-sec">
+      <section class="rate-sec as-sec">
         <h3 class="rate-h">Show as</h3>
         <div class="seg" role="radiogroup" aria-label="Show as">
           <label><input type="radio" name="as" value="name"${as === 'name' ? ' checked' : ''}/><span>👤 My name</span></label>
@@ -1389,7 +1391,7 @@ function rateForm(mine: Mine, accountName?: string): string {
       <footer class="rate-foot">
         <div class="rate-rm">
           ${mine.review ? '<button type="button" class="linkbtn fb-rm" data-kind="reviews">Remove rating</button>' : ''}
-          ${current ? '<button type="button" class="linkbtn fb-rm" data-kind="reports">Remove report</button>' : ''}
+          ${last ? '<button type="button" class="linkbtn fb-rm" data-kind="reports">Remove report</button>' : ''}
         </div>
         <button type="button" class="btn rate-cancel">Cancel</button>
         <button type="submit" class="btn primary fb-post">${prior ? 'Update' : 'Post'}</button>
@@ -1472,7 +1474,7 @@ function wireRate(b: Beach, mine: Mine) {
     const tags = [...form.querySelectorAll<HTMLButtonElement>('.tagpick [aria-pressed="true"]')].map((c) => c.dataset.tag!);
     const as = q<HTMLInputElement>('input[name="as"]:checked')?.value;
     const name = nameInput.value.trim().replace(/\s+/g, ' ');
-    const reportWas = reportIsCurrent(mine.report) ? mine.report : undefined;
+    const reportWas = mine.report, reportShown = reportIsCurrent(reportWas);
     const pv = parkInput.value.trim(), parking = noParking.checked ? 0 : pv === '' ? undefined : Number(pv);
     if (parking !== undefined && !(Number.isInteger(parking) && parking >= 0 && parking <= MAX_PARKING)) {
       parkInput.focus(); return say('Parking: enter a whole number up to 2,000, tick “No parking”, or leave it blank.');
@@ -1488,7 +1490,8 @@ function wireRate(b: Beach, mine: Mine) {
     const sameName = (p?: { name?: string }) => (p?.name ?? undefined) === shown;
     const p = {
       stars: stars && (stars !== mine.review?.stars || !sameName(mine.review)) ? stars : undefined,
-      report: hasReport && (!reportWas || SCALES.some((sc) => (scale[sc.id] || undefined) !== reportWas[sc.id]) || parking !== reportWas.parking
+      // An expired report is re-posted even unchanged, which brings it back for another week.
+      report: hasReport && (!reportWas || !reportShown || SCALES.some((sc) => (scale[sc.id] || undefined) !== reportWas[sc.id]) || parking !== reportWas.parking
         || tags.join() !== reportWas.tags.join() || !sameName(reportWas)) ? report : undefined,
       removeReport: !hasReport && !!reportWas,
       name: shown,
