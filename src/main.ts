@@ -267,14 +267,27 @@ map.on('click', (e: L.LeafletMouseEvent) => setOrigin({ lat: e.latlng.lat, lon: 
 class JumpControl extends L.Control {
   onAdd() {
     const div = L.DomUtil.create('div', 'jump');
-    div.innerHTML = `<select aria-label="Jump to region"><option value="">Jump to…</option>${JUMPS.map((j, i) => `<option value="${i}">${esc(j.label)}</option>`).join('')}</select>`;
+    // On phones the select is shown as a round globe button (it stays a native select, so tapping opens the picker).
+    div.innerHTML = `<span class="jump-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></span><select aria-label="Jump to region" title="Jump to region"><option value="">Jump to…</option>${JUMPS.map((j, i) => `<option value="${i}">${esc(j.label)}</option>`).join('')}</select>`;
     L.DomEvent.disableClickPropagation(div);
     const sel = div.querySelector('select')!;
     sel.onchange = () => { if (sel.value) map.fitBounds(JUMPS[+sel.value].bounds); sel.value = ''; };
     return div;
   }
 }
-new JumpControl({ position: 'topright' }).addTo(map);
+const jumpCtl = new JumpControl({ position: 'topright' }).addTo(map);
+// Phones: the globe button sits beside the Map/Satellite switch instead of in the top corner.
+{
+  const phone = matchMedia('(max-width: 760px)');
+  const place = () => {
+    const el = jumpCtl.getContainer()!, bm = document.querySelector<HTMLElement>('.leaflet-control.basemap')!;
+    if (phone.matches) bm.prepend(el);
+    else (document.querySelector('#map .leaflet-top.leaflet-right') as HTMLElement).prepend(el);
+    bm.classList.toggle('with-jump', phone.matches);
+  };
+  place();
+  phone.addEventListener('change', place);
+}
 
 function scoreColor(r: Ranked): string {
   if (r.hazards.length) return '#c2410c';
