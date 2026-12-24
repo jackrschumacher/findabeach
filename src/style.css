@@ -648,7 +648,7 @@ div.card .ic .ic-i { font-size: 0.9rem; }
 .mp-item { display: grid; gap: 4px; width: 100%; text-align: left; font: inherit; color: inherit; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; }
 .mp-item:hover:not(:disabled) { border-color: var(--sea); }
 .mp-item:disabled { cursor: default; opacity: 0.7; }
-.mp-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.mp-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .mp-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-stars { flex: none; font-size: 0.85rem; }
 .mp-rep { display: flex; flex-wrap: wrap; gap: 4px; }
