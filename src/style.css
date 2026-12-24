@@ -674,3 +674,5 @@ div.card .ic .ic-i { font-size: 0.9rem; }
 .tg-go { flex: none; font: inherit; font-size: 0.8rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--bad); background: var(--surface); color: var(--bad); cursor: pointer; }
 .tg-go:hover { background: var(--hover); }
 .tg-go[hidden] { display: none; }
+.about-bars { max-width: 360px; margin: 6px 0 10px; }
+.about-bars li { grid-template-columns: 24px 1fr 44px; font-size: 0.8rem; }

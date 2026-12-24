@@ -28,13 +28,39 @@ export function aboutHtml(a: AboutInput): string {
       <button type="button" class="btn ghost about-close" aria-label="Close About">✕</button>
     </header>
     <nav class="about-nav" aria-label="On this page">
-      <a href="#about-scoring">Scoring</a><a href="#about-stats">Beach stats</a><a href="#about-data">Data &amp; credits</a><a href="#about-source">Source code</a>
+      <a href="#about-scoring">Scoring</a><a href="#about-stats">Beach stats</a><a href="#about-visitors">Visitor ratings</a><a href="#about-data">Data &amp; credits</a><a href="#about-source">Source code</a>
     </nav>
     <p>Find a Beach ranks nearby beaches for swimming, snorkeling, surfing or relaxing, using live weather, wave, tide and safety-alert data. It covers the 50 states, DC, the U.S. territories and the British Virgin Islands. It’s free, non-commercial and runs entirely in your browser.</p>
     <p class="about-warn"><strong>⚠️ Not a substitute for lifeguards or posted flags.</strong> Conditions are forecasts and can be wrong, especially close to shore. When in doubt, don’t go out.</p>
     ${scoring(a)}
     ${stats(a)}
+    <section id="about-visitors" class="about-visitors" aria-live="polite"><h3>Visitor ratings</h3><p class="small">Loading…</p></section>
     ${credits(a)}`;
+}
+
+/** The Visitor ratings section, filled in once the site-wide totals arrive. */
+export function visitorStatsHtml(s: import('./firebase.ts').SiteStats | null): string {
+  const h = '<h3>Visitor ratings</h3>';
+  if (!s) return `${h}<p class="small">Visitor stats are unavailable right now.</p>`;
+  if (!s.ratings && !s.reports) return `${h}<p class="small">No ratings or reports yet. Open a beach and use <strong>★ Rate</strong> to post the first one.</p>`;
+  const most = Math.max(1, ...s.dist);
+  const words: Record<string, [string, string[]]> = {
+    clean: ['🧹 Cleanliness', ['Very dirty', 'Dirty', 'OK', 'Clean', 'Spotless']],
+    amenities: ['🚻 Amenities', ['None', 'Basic', 'Decent', 'Good', 'Excellent']],
+    water: ['🌊 Water', ['Glassy', 'Calm', 'Moderate', 'Choppy', 'Rough']],
+  };
+  const scales = Object.entries(s.scales).map(([id, v]) => `<div class="stat"><span class="sv">${v!.toFixed(1)} <small>/ 5</small></span><span class="sl">${words[id][0]} · ${words[id][1][Math.round(v!) - 1]}</span></div>`).join('');
+  return `${h}
+    <div class="stat-tiles">
+      <div class="stat"><span class="sv">${s.ratings.toLocaleString()}</span><span class="sl">⭐ star ratings</span></div>
+      ${s.avg !== null ? `<div class="stat"><span class="sv">${s.avg.toFixed(1)} <small>/ 5</small></span><span class="sl">average rating</span></div>` : ''}
+      <div class="stat"><span class="sv">${s.reports.toLocaleString()}</span><span class="sl">📝 condition reports</span></div>
+      <div class="stat"><span class="sv">${s.week.toLocaleString()}</span><span class="sl">reports posted this week</span></div>
+      ${scales}
+    </div>
+    ${s.ratings ? `<h4>Ratings by stars</h4><ul class="fb-bars about-bars" aria-label="Ratings by number of stars">${[5, 4, 3, 2, 1].map((n) => `
+      <li aria-label="${n} star${n === 1 ? '' : 's'}: ${s.dist[n - 1]}"><span aria-hidden="true">${n}★</span><span class="bar" aria-hidden="true"><i style="width:${(s.dist[n - 1] / most) * 100}%"></i></span><span class="small" aria-hidden="true">${s.dist[n - 1].toLocaleString()}</span></li>`).join('')}</ul>` : ''}
+    <p class="small">Totals across every beach, from signed-in visitors. Each person has at most one rating and one report per beach. Condition averages cover every report on record.</p>`;
 }
 
 // ---------- scoring ----------

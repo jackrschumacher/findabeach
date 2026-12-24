@@ -13,7 +13,7 @@ import {
   signInWithPopup, signOut, type User,
 } from 'firebase/auth';
 import {
-  average, collection, connectFirestoreEmulator, count, deleteDoc, doc, getAggregateFromServer, getDoc, getDocs,
+  average, collection, collectionGroup, connectFirestoreEmulator, count, deleteDoc, doc, getAggregateFromServer, getDoc, getDocs,
   initializeFirestore, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, Timestamp, where, writeBatch,
 } from 'firebase/firestore';
 import type { BeachList } from './lists.ts';
@@ -172,6 +172,30 @@ export async function getMine(beach: string): Promise<{ review?: Review; report?
     else out.report = toReport(x);
   }
   return out;
+}
+
+/** Site-wide totals for the About page. The filters are required by the rules: they're what keeps
+ *  these collection-group queries from ever touching the private pointers (which share the names). */
+export interface SiteStats {
+  ratings: number; avg: number | null; dist: number[];   // dist[0] = 1-star count
+  reports: number; week: number;
+  scales: Partial<Record<ScaleId, number>>;   // average over every report that rated it
+}
+export async function getSiteStats(): Promise<SiteStats> {
+  const reviews = query(collectionGroup(db, 'reviews'), where('stars', '>=', 1));
+  const reportsQ = (from: Date) => query(collectionGroup(db, 'reports'), where('created', '>=', Timestamp.fromDate(from)));
+  const all = reportsQ(new Date('2000-01-01T00:00:00Z'));
+  const [r, dist, rep, week, scales] = await Promise.all([
+    getAggregateFromServer(reviews, { n: count(), avg: average('stars') }),
+    Promise.all([1, 2, 3, 4, 5].map((n) => getAggregateFromServer(query(collectionGroup(db, 'reviews'), where('stars', '==', n)), { n: count() }).then((a) => a.data().n))),
+    getAggregateFromServer(all, { n: count() }),
+    getAggregateFromServer(reportsQ(new Date(Date.now() - REPORT_DAYS * 86400_000)), { n: count() }),
+    Promise.all(SCALE_IDS.map((id) => getAggregateFromServer(all, { avg: average(id) }).then((a) => [id, a.data().avg] as const))),
+  ]);
+  return {
+    ratings: r.data().n, avg: r.data().avg ?? null, dist, reports: rep.data().n, week: week.data().n,
+    scales: Object.fromEntries(scales.filter(([, v]) => v !== null)),
+  };
 }
 
 /** Every rating and report this user has posted, newest first, one entry per beach. */

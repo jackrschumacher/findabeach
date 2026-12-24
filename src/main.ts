@@ -3,8 +3,8 @@ import 'leaflet/dist/leaflet.css';
 import './style.css';
 
 import type { Beach, BeachFile } from './types.ts';
-import { aboutHtml } from './about.ts';
-import { account, beachFeedback, cachedFeedback, checkVerified, myFeedback, myPosts, postFeedback, removeMine, type Feedback, type Report, type Review } from './account.ts';
+import { aboutHtml, visitorStatsHtml } from './about.ts';
+import { account, beachFeedback, cachedFeedback, checkVerified, myFeedback, myPosts, postFeedback, siteStats, removeMine, type Feedback, type Report, type Review } from './account.ts';
 import { deleteAccount, onAccountChange, onListsSynced, resendVerification, resetPassword, signInEmail, signInGoogle, signOut, signUpEmail } from './account.ts';
 import { allSaved, createList, deleteList, getList, getLists, renameList, savedIds, setInList, type ListBeach } from './lists.ts';
 import { AREAS, JUMPS, areaName, findIsland, islandName } from './regions.ts';
@@ -1856,6 +1856,8 @@ function openAbout() {
   }));
   if (!aboutDlg.open) aboutDlg.showModal();
   aboutDlg.scrollTop = 0;
+  const vis = aboutDlg.querySelector<HTMLElement>('#about-visitors')!;
+  siteStats().then((s) => visitorStatsHtml(s), () => visitorStatsHtml(null)).then((html) => { if (vis.isConnected) vis.innerHTML = html; });
   if (location.hash !== '#about') history.replaceState(null, '', `${location.search}#about`);
 }
 aboutDlg.addEventListener('close', () => { if (location.hash === '#about') history.replaceState(null, '', location.search || location.pathname); });

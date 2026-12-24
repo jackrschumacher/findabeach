@@ -197,6 +197,16 @@ export async function beachFeedback(beach: string, fresh = false): Promise<Feedb
 }
 export const cachedFeedback = (beach: string) => fbCache.get(beach)?.fb;
 
+/** Site-wide rating and report totals for the About page (cached for 5 minutes). */
+let statsCache: { at: number; p: Promise<import('./firebase.ts').SiteStats> } | undefined;
+export function siteStats() {
+  if (!statsCache || Date.now() - statsCache.at > 300_000) {
+    statsCache = { at: Date.now(), p: fb().then((m) => m.getSiteStats()) };
+    statsCache.p.catch(() => { statsCache = undefined; });
+  }
+  return statsCache.p;
+}
+
 /** The signed-in user's own rating and report for a beach. */
 export async function myFeedback(beach: string) {
   await ready();

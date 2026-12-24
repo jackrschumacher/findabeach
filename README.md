@@ -37,6 +37,8 @@ deno run -A npm:firebase-tools@16 deploy --only firestore:rules --project findab
 
 Node equivalents: `npm run emulators | test:rules | deploy:rules`. `firestore.rules` and `tests/rules.test.ts` are gitignored: keep them locally, and deploy it with `deploy:rules`. Pushing the site doesn't deploy it. Without the file, the emulators and `test:rules` won't start.
 
+The About page's site-wide stats use collection-group queries, which need the indexes in `firestore.indexes.json` (committed). Deploy them once, and after any change, with `npm run deploy:indexes`; building them takes a few minutes. The rules only allow those queries with a `stars >= 1` (reviews) or `created >= 2000-01-01` (reports) filter, so they can never return the private `users/{uid}/{reviews,reports}` pointers.
+
 ## Beach data: `scripts/build-beaches.ts`
 
 ```sh
