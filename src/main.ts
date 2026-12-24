@@ -2,12 +2,12 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import './style.css';
 
-import type { Beach, BeachFile } from './types.ts';
+import type { Beach, BeachFile, DataIndex, RegionInfo } from './types.ts';
 import { aboutHtml, visitorStatsHtml } from './about.ts';
 import { account, beachFeedback, cachedFeedback, checkVerified, myFeedback, myPosts, postFeedback, siteStats, removeMine, type Feedback, type Mine, type Report } from './account.ts';
 import { deleteAccount, onAccountChange, onListsSynced, resendVerification, resetPassword, signInEmail, signInGoogle, signOut, signUpEmail } from './account.ts';
 import { allSaved, createList, deleteList, getList, getLists, renameList, savedIds, setInList, type BeachList, type ListBeach } from './lists.ts';
-import { AREAS, JUMPS, areaName, findIsland, islandName } from './regions.ts';
+import { AREAS, JUMPS, addAreas, areaName, countryName, countryOf, findIsland, islandName } from './regions.ts';
 import { loadAlerts, loadConditions, nwsForecastUrl, thisHour, type Alert, type Conditions } from './conditions.ts';
 import { ACTIVITIES, type Reason, compass, fmtKm, fmtTemp, fmtWave, fmtWind, haversineKm, rankBeach, type Activity, type Ranked, type Units } from './rank.ts';
 
@@ -30,8 +30,22 @@ const UMBRELLA_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true">
 
 const SEARCH_SVG = `<svg class="mag" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m15.5 15.5 5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
 
-/** Countries the place search keeps: the U.S., its territories, and the BVI. */
+/** Countries the place search keeps: the U.S. and its territories, plus every country in the data. */
 const SEARCH_COUNTRIES = new Set(['US', 'PR', 'VI', 'GU', 'MP', 'AS', 'UM', 'VG']);
+/** Regions in the beach data (from public/data/index.json). */
+let regions: RegionInfo[] = [];
+/** "U.S. & territories, Canada & Mexico": the regions covered, for headings. */
+function coverageShort(): string {
+  const names = regions.map((r) => (r.id === 'us' ? 'U.S. & territories' : r.name));
+  if (!names.length || (names.length === 1 && regions[0].id === 'us')) return 'United States &amp; territories';
+  return esc(names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`);
+}
+/** The regions covered, in a sentence. */
+function coverageLong(): string {
+  const parts = regions.map((r) => (r.id === 'us' ? 'the 50 states, Puerto Rico, the U.S. Virgin Islands, Guam, the Northern Mariana Islands, American Samoa and the British Virgin Islands' : r.name));
+  if (!parts.length) return 'the 50 states, Puerto Rico, the U.S. Virgin Islands, Guam, the Northern Mariana Islands, American Samoa and the British Virgin Islands';
+  return esc(parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join('; ')}; and ${parts[parts.length - 1]}`);
+}
 const SWIM_GUIDE = { label: 'Swim Guide', url: 'https://www.theswimguide.org/' };
 
 const WMO: Record<number, string> = {
@@ -83,7 +97,8 @@ const state = {
   when: 'now' as When,
   tz: browserTz,              // time zone of the searched place; labels and "when" use it
   instant: thisHour(),        // the instant the shown conditions are for
-  units: { metric: localStorage.getItem('fab:metric') === '1' } as Units,
+  // Metric unless the browser is set to the U.S. (or Liberia or Myanmar), until the user picks.
+  units: { metric: localStorage.getItem('fab:metric') ? localStorage.getItem('fab:metric') === '1' : !/-(US|LR|MM)\b/i.test(navigator.language || 'en-US') } as Units,
   alerts: null as Alert[] | null,
   conditions: new Map<number, Map<string, Conditions>>(), // instant -> beach id -> conditions
   beachTz: new Map<string, string>(),
@@ -114,7 +129,7 @@ document.querySelector('#app')!.innerHTML = `
     <header id="brand" class="brand">
       <h1><span class="logo">${UMBRELLA_SVG}</span> Find a Beach
         <button id="acct-btn" class="acct-btn" type="button"></button></h1>
-      <p class="sub">United States &amp; territories · ${VERSION_LINK}</p>
+      <p class="sub"><span id="coverage">United States &amp; territories</span> · ${VERSION_LINK}</p>
     </header>
     <section class="settings row">
       <label class="when">When <select id="when"></select></label>
@@ -266,11 +281,12 @@ let originMarker: L.Marker | null = null;
 
 map.on('click', (e: L.LeafletMouseEvent) => setOrigin({ lat: e.latlng.lat, lon: e.latlng.lng, label: 'map point' }));
 
+const jumpOptions = () => `<option value="">Jump to…</option>${JUMPS.map((j, i) => `<option value="${i}">${esc(j.label)}</option>`).join('')}`;
 class JumpControl extends L.Control {
   onAdd() {
     const div = L.DomUtil.create('div', 'jump');
     // On phones the select is shown as a round globe button (it stays a native select, so tapping opens the picker).
-    div.innerHTML = `<span class="jump-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></span><select aria-label="Jump to region" title="Jump to region"><option value="">Jump to…</option>${JUMPS.map((j, i) => `<option value="${i}">${esc(j.label)}</option>`).join('')}</select>`;
+    div.innerHTML = `<span class="jump-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></span><select aria-label="Jump to region" title="Jump to region">${jumpOptions()}</select>`;
     L.DomEvent.disableClickPropagation(div);
     const sel = div.querySelector('select')!;
     sel.onchange = () => { if (sel.value) map.fitBounds(JUMPS[+sel.value].bounds); sel.value = ''; };
@@ -695,7 +711,7 @@ function update() {
     const bg = { title: 'Beaches', items: beaches };
     const groups = [...(listHits.length ? [{ title: 'Your lists', items: listHits }] : []), ...(beachFirst ? [bg, pg] : [pg, bg])];
     if (!places.length && !beaches.length && !listHits.length && !note) {
-      return renderHits([{ title: 'No matches', items: [], note: 'No places or beaches found in the U.S. or its territories.' }], term);
+      return renderHits([{ title: 'No matches', items: [], note: 'No places or beaches found in the areas this site covers.' }], term);
     }
     renderHits(groups, term);
   };
@@ -989,7 +1005,10 @@ function wireTide(svg: SVGSVGElement) {
 
 // ---------- rendering ----------
 // "Puerto Rico (main island), Puerto Rico" reads as a repeat: name the island only when it isn't the main one.
-const place = (b: Beach) => [b.island === 'pr' ? undefined : islandName(b.island), areaName(b.area)].filter(Boolean).join(', ');
+const place = (b: Beach) => {
+  const cc = countryOf(b.area), area = areaName(b.area), country = cc === 'US' || cc === 'VG' || area === countryName(cc) ? undefined : countryName(cc);
+  return [b.island === 'pr' ? undefined : islandName(b.island), area, country].filter(Boolean).join(', ');
+};
 
 function card(r: Ranked, n?: number): string {
   // Cards stay to one row of chips where possible: distance is already in the line above, the sky icon needs no word,
@@ -1029,7 +1048,7 @@ function renderResults(loadingText?: string) {
     const n = state.beaches.length;
     const lists = getLists(), colors = listColors(lists);
     el.innerHTML = `${err}${lists.length ? `<h3 class="saved-h">Your lists</h3><div class="chips listchips">${lists.map((l) => `<button class="chip lchip" data-list="${l.id}" style="--lc:${colors.get(l.id)}">${listBadge(l, colors.get(l.id)!, 'sm')}<span>${esc(listTitle(l.name))}</span> <span class="small">${l.beaches.length}</span></button>`).join('')}</div>` : ''}<div class="empty"><p>Search for a place, use your location, or click the map to rank the ${NEAREST} nearest beaches for your activity, using live wind, wave, tide and alert data.</p>
-      <p class="small">${n ? `${n.toLocaleString()} named beaches` : 'Beaches'} across the 50 states, Puerto Rico, the U.S. Virgin Islands, Guam, the Northern Mariana Islands, American Samoa and the British Virgin Islands. Coral dots are sea beaches, blue dots lake and river beaches.</p></div>`;
+      <p class="small">${n ? `${n.toLocaleString()} named beaches` : 'Beaches'} across ${coverageLong()}. Coral dots are sea beaches, blue dots lake and river beaches.</p></div>`;
     el.querySelectorAll<HTMLButtonElement>('.listchips .chip').forEach((c) => (c.onclick = () => openList(c.dataset.list!)));
     return;
   }
@@ -2013,7 +2032,7 @@ placeToolbar();
 let dataGenerated: string | undefined;
 const aboutDlg = $<HTMLDialogElement>('#about');
 function openAbout() {
-  aboutDlg.innerHTML = aboutHtml({ beaches: state.beaches, generated: dataGenerated, units: state.units, repoUrl: REPO_URL, version: VERSION_LINK, nearest: NEAREST, regionKm: REGION_KM });
+  aboutDlg.innerHTML = aboutHtml({ beaches: state.beaches, regions, generated: dataGenerated, units: state.units, repoUrl: REPO_URL, version: VERSION_LINK, nearest: NEAREST, regionKm: REGION_KM });
   aboutDlg.querySelector('h2')!.id = 'about-title';
   aboutDlg.querySelector<HTMLButtonElement>('.about-close')!.onclick = () => aboutDlg.close();
   // In-page links scroll inside the dialog instead of changing the address.
@@ -2090,10 +2109,20 @@ $('#locate').onclick = () => {
   buildWhen();
   renderResults();
   try {
-    const res = await fetch(`${import.meta.env.BASE_URL}data/beaches.json`);
-    const file: BeachFile = await res.json();
-    state.beaches = file.beaches;
-    dataGenerated = file.generated;
+    // The index lists the regions; every region's file loads in parallel.
+    const data = `${import.meta.env.BASE_URL}data/`;
+    const index: DataIndex = await (await fetch(`${data}index.json`)).json();
+    regions = index.regions;
+    addAreas(index.areas);
+    for (const r of regions) {
+      r.countries.forEach((c) => SEARCH_COUNTRIES.add(c));
+      if (r.id !== 'us' && !JUMPS.some((j) => j.label === r.name)) JUMPS.push({ label: r.name, bounds: r.bounds });
+    }
+    document.querySelector<HTMLSelectElement>('.jump select')!.innerHTML = jumpOptions();
+    $('#coverage').innerHTML = coverageShort();
+    const files: BeachFile[] = await Promise.all(regions.map(async (r) => (await fetch(`${data}${r.file}`)).json()));
+    state.beaches = files.flatMap((f) => f.beaches);
+    dataGenerated = index.generated;
     if (location.hash === '#about') openAbout();
     buildDots();
     updateBeachLayer();

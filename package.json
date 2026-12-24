@@ -10,7 +10,7 @@
     "build:cf": "npm run data:refresh && npm run build",
     "preview": "vite preview",
     "data": "node --experimental-strip-types scripts/build-beaches.ts",
-    "data:refresh": "npm run data || echo '⚠ Beach data refresh failed: deploying the committed public/data/beaches.json'",
+    "data:refresh": "npm run data || echo '⚠ Beach data refresh failed: deploying the committed beach data'",
     "deploy": "npm run build:cf && wrangler deploy",
     "emulators": "npx -y firebase-tools@16 emulators:start --project demo-findabeach",
     "test:rules": "npx -y firebase-tools@16 emulators:exec --only firestore --project demo-findabeach \"node --experimental-strip-types tests/rules.test.ts\"",

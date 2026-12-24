@@ -1,0 +1,27 @@
+{
+ "generated": "2026-12-22T03:47:41.448Z",
+ "regions": [
+  {
+   "id": "us",
+   "name": "United States & territories",
+   "countries": [
+    "US",
+    "VG"
+   ],
+   "file": "beaches/us.json",
+   "count": 4886,
+   "generated": "2026-12-22T03:47:41.448Z",
+   "bounds": [
+    [
+     13.38881,
+     -160.12632
+    ],
+    [
+     58.60628,
+     145.79045
+    ]
+   ]
+  }
+ ],
+ "areas": {}
+}

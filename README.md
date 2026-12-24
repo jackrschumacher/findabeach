@@ -1,6 +1,6 @@
 # findabeach
 
-Beach finder for the US and its territories (PR, USVI, GU, MP, AS, UM), plus the BVI. It ranks the 20 nearest named OSM beaches for swimming, snorkeling, surfing or relaxing, using live Open-Meteo weather and marine data and NWS alerts. It's a static site on Cloudflare with no backend. GPL-3.0.
+Beach finder for the US and its territories (PR, USVI, GU, MP, AS, UM), plus the BVI, and any other country built into the data (see [Adding countries](#adding-countries)). It ranks the 20 nearest named OSM beaches for swimming, snorkeling, surfing or relaxing, using live Open-Meteo weather and marine data, plus NWS alerts in the US. It's a static site on Cloudflare with no backend. GPL-3.0.
 
 ## Commands (Deno)
 
@@ -9,7 +9,7 @@ deno install                                               # node_modules
 deno run -A node_modules/vite/bin/vite.js                  # dev server, :5173
 deno run -A node_modules/vite/bin/vite.js build            # build to dist/
 deno run -A node_modules/typescript/bin/tsc --noEmit -p .  # type-check
-deno run -A scripts/build-beaches.ts                       # refresh public/data/beaches.json
+deno run -A scripts/build-beaches.ts                       # refresh every region's beach data
 ```
 
 Node equivalents: `npm run dev | build | data | deploy`. Node must be 22.6 or later.
@@ -41,35 +41,54 @@ The About page's site-wide stats use collection-group queries, which need the in
 
 ## Beach data: `scripts/build-beaches.ts`
 
+The data is one file per region, `public/data/beaches/<region>.json`, plus `public/data/index.json` listing the regions (name, countries, count, bounds) and the names of subdivision codes. The app reads the index, then loads every region file.
+
 ```sh
-deno run -A scripts/build-beaches.ts                               # incremental, 300 s budget
-FAB_DATA_BUDGET_S=10800 deno run -A scripts/build-beaches.ts       # first or large build
-deno run -A scripts/build-beaches.ts --full                        # ignore cache, redo every beach
-deno run -A scripts/build-beaches.ts --force                       # allow >20% drop in beach count
+deno run -A scripts/build-beaches.ts                               # refresh every region in the index, 300 s budget
+deno run -A scripts/build-beaches.ts us                            # just the US
+FAB_DATA_BUDGET_S=10800 deno run -A scripts/build-beaches.ts ca mx # first or large build of new regions
+deno run -A scripts/build-beaches.ts us --full                     # ignore cache, redo every beach
+deno run -A scripts/build-beaches.ts us --force                    # allow >20% drop in beach count
 ```
 
-- **Source:** a single Overpass query for `nwr[natural=beach][name]` in `area["ISO3166-1"="US"]` plus the territory boxes in `src/regions.ts`.
+- **Regions:** `us` is the 50 states, DC, the territories and the BVI. Any other region is a country, named by its ISO 3166-1 code (`ca`, `mx`, `fr`…).
+- **Source, US:** one Overpass query for `nwr[natural=beach][name]` in `area["ISO3166-1"="US"]` plus the territory boxes in `src/regions.ts`.
+- **Source, other countries:** one Overpass query for the country's named beaches, plus, for each `admin_level=4` boundary with an `ISO3166-2` code (provinces, states), the ids of the beaches inside it. Areas are ISO 3166-2 codes (`CA-ON`, `MX-ROO`); a beach outside every subdivision takes the nearest beach's, and a country without subdivisions uses `<country>-` (e.g. `BM-`).
 - **Per new or moved beach:**
   - **facing:** from `natural=coastline` within 1.6 km. OSM keeps land on the left, so facing is the segment bearing + 90°. No coastline means `inland: true`.
-  - **NWS zone and state:** from `api.weather.gov/zones?type=public&point=`, stepping 0.4, 1.2 and 3 km landward if the point is in the water.
+  - **NWS zone and state (US only):** from `api.weather.gov/zones?type=public&point=`, stepping 0.4, 1.2 and 3 km landward if the point is in the water.
   - **territory and island:** from the boxes in `src/regions.ts`.
-- **Reuse:** facing, zone and area are reused when the OSM id matches and the beach moved less than 150 m, or when the name matches within 400 m. They come from `public/data/beaches.json` and `scripts/.cache/derived.json`, a gitignored cache written every 80 beaches. Interrupted runs resume.
+- **Reuse:** facing, zone and area are reused when the OSM id matches and the beach moved less than 150 m, or when the name matches within 400 m. They come from the committed region files and `scripts/.cache/derived.json`, a gitignored cache written every 80 beaches. Interrupted runs resume.
 - **Duplicates:** beaches with the same name within 400 m are merged.
-- **Writing:** the file is written only at the end. The script refuses to write if the count drops more than 20% (override with `--force`).
-- **Timing:** about 1 hour for a full build of ~4,600 beaches, limited by Overpass and NWS. An incremental run takes 1–3 minutes.
+- **Writing:** each region's file is written when that region finishes, and the index after all of them. The script refuses to write a region whose count drops more than 20% (override with `--force`). A region that fails or runs out of budget keeps its committed file; the script then exits non-zero.
+- **Timing:** about 1 hour for a full US build of ~4,900 beaches, limited by Overpass and the per-beach NWS lookups. Other countries skip NWS, so they're mostly Overpass time: a few hundred beaches take under a minute when Overpass isn't busy. An incremental run takes 1–3 minutes per region.
 - **Moving a run to another machine:** copy `scripts/.cache/derived.json` across, and run on one machine at a time.
-- **Before merging to main:** commit `public/data/beaches.json`. Deploys reuse it within a 300 s budget.
+- **Before merging to main:** commit `public/data/index.json` and `public/data/beaches/`. Deploys refresh every region in the index within a 300 s budget.
+
+### Adding countries
+
+```sh
+FAB_DATA_BUDGET_S=10800 deno run -A scripts/build-beaches.ts ca mx
+git add public/data && git commit -m "Add Canada and Mexico beaches"
+```
+
+The new regions appear in the index, so the app picks them up with no code change: place search accepts those countries, the Jump to menu gets an entry per region, beaches show "Province, Country", and the About page adds a table per country. Things that are US-only:
+
+- **Alerts:** NWS covers the US only. Elsewhere a beach notes that official alerts aren't included.
+- **Water quality:** `COUNTRIES` in `src/regions.ts` has a link for Canada and Mexico; other countries get Swim Guide.
+- **Ferry islands:** add them to `ISLANDS` in `src/regions.ts` (small islands first). Canada and Mexico have a few.
+- **Size:** every region file loads at startup. That's fine for the Americas (a few MB before compression); a much larger build would need regions loaded as the map moves.
 
 ### Full rebuild from a fresh clone
 
 ```sh
-git clone -b us-expansion git@github.com:jackrschumacher/findabeach.git && cd findabeach
-FAB_DATA_BUDGET_S=10800 deno run -A scripts/build-beaches.ts --full   # expect "reusing facing/zone for 0"
+git clone git@github.com:jackrschumacher/findabeach.git && cd findabeach
+FAB_DATA_BUDGET_S=10800 deno run -A scripts/build-beaches.ts us --full   # expect "reusing facing/zone for 0"
 ```
 
 - **Resuming:** if the run is interrupted, rerun *without* `--full`. Rerunning with `--full` discards the progress saved in `scripts/.cache/`.
-- **Stale results when resuming:** a resumed run also reuses entries from the committed `beaches.json` for beaches the full run hadn't reached. To avoid that, delete the file before resuming: `rm public/data/beaches.json`. The app has no data until the run writes a new one.
-- **When it finishes:** `git add public/data/beaches.json && git commit -m "Add US beach data" && git push`
+- **Stale results when resuming:** a resumed run also reuses entries from the committed region file for beaches the full run hadn't reached. To avoid that, delete the file before resuming, e.g. `rm public/data/beaches/us.json`. The app has no data for that region until the run writes a new one.
+- **When it finishes:** `git add public/data && git commit -m "Rebuild US beach data" && git push`
 
 ## Deploy
 
@@ -80,7 +99,7 @@ Cloudflare Workers Builds, static assets only (`wrangler.jsonc`).
 | Build command | `npm run build:cf` (best-effort data refresh, then build) |
 | Deploy command | `npx wrangler deploy` |
 
-- **Data refresh:** if it fails or times out, the build ships the committed `beaches.json`.
+- **Data refresh:** refreshes every region in the index; a region that fails or times out ships its committed file.
 - **Node version:** `.node-version` pins Node 22.
 - **Local deploy:** `npx wrangler login && npm run deploy`.
 
@@ -104,7 +123,7 @@ git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin main --follow-tags
 | `src/main.ts` | UI, map, search, time zones, flow |
 | `src/rank.ts` | Scoring, hazards, matching NWS alerts to which way beaches face |
 | `src/conditions.ts` | Open-Meteo (`timezone=auto`, marine skipped for inland beaches or cells >30 km away), NWS alerts |
-| `src/regions.ts` | Areas, islands, territory boxes, jump regions |
+| `src/regions.ts` | Areas, countries, islands, territory boxes, jump regions |
 | `src/account.ts` | Sign-in state, list sync (lazy-loads Firebase) |
 | `src/firebase.ts` | Firebase config, App Check, emulators in dev |
 | `scripts/build-beaches.ts` | Data build |

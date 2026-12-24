@@ -1,24 +1,31 @@
-// Builds public/data/beaches.json: every *named* beach in OpenStreetMap across the 50 states, DC,
-// the U.S. territories and the British Virgin Islands.
+// Builds the beach data: every *named* beach in OpenStreetMap, one file per region, plus an index.
 //
-//   npm run data                       (Node 22.6+)
-//   deno run -A scripts/build-beaches.ts
-//   … --force    write even if the beach count dropped sharply
+//   deno run -A scripts/build-beaches.ts              refresh every region already in the index
+//   deno run -A scripts/build-beaches.ts us ca mx     build or refresh these regions
+//   npm run data [-- ca mx]                           the same with Node 22.6+
+//   … --force    write even if a region's beach count dropped sharply
 //   … --full     recompute every beach's facing and zone, not just new or moved ones
 //
-// Per beach it records the state/territory, the NWS public forecast zone (for alert matching),
-// a ferry island if it's on one, and which way it faces, taken from the nearest OSM coastline
-// segment. OSM draws coastlines with land on the left, so the seaward normal is the segment
-// bearing + 90°. No coastline within 1.5 km marks a lake or river beach.
+// Regions: `us` is the 50 states, DC, the U.S. territories and the British Virgin Islands. Any
+// other region is a country, named by its ISO 3166-1 code (`ca`, `mx`, `fr`…), split into its
+// ISO 3166-2 subdivisions (provinces, states) found in OSM (admin_level 4).
 //
-// Facing and zone almost never change, so they're reused from the existing file and only worked
+// Writes public/data/beaches/<region>.json and public/data/index.json (regions, counts, bounds
+// and subdivision names), which the app reads at startup.
+//
+// Per beach it records the area (state, province…), a ferry island if it's on one, and which way
+// it faces, taken from the nearest OSM coastline segment. OSM draws coastlines with land on the
+// left, so the seaward normal is the segment bearing + 90°. No coastline within 1.5 km marks a
+// lake or river beach. U.S. beaches also get their NWS public forecast zone, for alert matching.
+//
+// Facing and zone almost never change, so they're reused from the existing files and only worked
 // out for new or moved beaches; work in progress is also kept in scripts/.cache so a long first
-// build can resume. The whole run has a time budget (FAB_DATA_BUDGET_S, default 300 s); past it,
-// the script fails and the caller deploys the committed file.
+// build can resume. The whole run has a time budget (FAB_DATA_BUDGET_S, default 300 s); a region
+// that runs out keeps its committed file, and the script exits non-zero.
 
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { AREAS, TERRITORY_BOXES, findIsland, territoryAt } from '../src/regions.ts';
-import type { Beach, BeachFile } from '../src/types.ts';
+import type { Beach, BeachFile, DataIndex, RegionInfo } from '../src/types.ts';
 
 const UA = 'findabeach-build/0.2 (non-commercial beach finder; https://github.com/jackrschumacher/findabeach)';
 const OVERPASS = [
@@ -26,9 +33,18 @@ const OVERPASS = [
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
 ];
-const OUT = 'public/data/beaches.json';
+const DATA = 'public/data';
+const INDEX = `${DATA}/index.json`;
+const LEGACY = `${DATA}/beaches.json`;          // single-file data from before regions
+const fileOf = (region: string) => `beaches/${region}.json`;
 const CACHE = 'scripts/.cache/derived.json';
 const FULL = process.argv.includes('--full');
+const FORCE = process.argv.includes('--force');
+const readJson = <T>(path: string): T | null => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null);
+const index: DataIndex = readJson<DataIndex>(INDEX) ?? { generated: '', regions: [], areas: {} };
+const args = process.argv.slice(2).filter((a) => !a.startsWith('--')).map((a) => a.toLowerCase());
+for (const a of args) if (!/^[a-z]{2}$/.test(a)) { console.error(`Unknown region "${a}": use us, or a two-letter country code such as ca or mx.`); process.exit(2); }
+const REGIONS = args.length ? [...new Set(args)] : index.regions.length ? index.regions.map((r) => r.id) : ['us'];
 const DEADLINE = Date.now() + Number(process.env.FAB_DATA_BUDGET_S ?? 300) * 1000;
 const remaining = () => DEADLINE - Date.now();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -116,10 +132,12 @@ function offset(lat: number, lon: number, deg: number, m: number): [number, numb
 
 // ---------- previous results ----------
 interface Derived { facing: number | null; inland: boolean; zone: string | null; area: string; lat: number; lon: number; name: string }
-const prevFile: BeachFile | null = existsSync(OUT) ? JSON.parse(readFileSync(OUT, 'utf8')) : null;
 const cache: Record<string, Derived> = existsSync(CACHE) && !FULL ? JSON.parse(readFileSync(CACHE, 'utf8')) : {};
-if (prevFile && !FULL) {
-  for (const b of prevFile.beaches) {
+/** A region's committed file (for `us`, the single-file data from before regions also counts). */
+const previousFile = (region: string) => readJson<BeachFile>(`${DATA}/${fileOf(region)}`) ?? (region === 'us' ? readJson<BeachFile>(LEGACY) : null);
+function seedCache(prev: BeachFile | null) {
+  if (!prev || FULL) return;
+  for (const b of prev.beaches) {
     // Files from before v0.2 used territory names; their zones and facings still apply.
     const legacy = (b as any).territory as string | undefined;
     const area = b.area ?? (legacy === 'USVI' ? 'VI' : legacy === 'BVI' ? 'VG' : legacy) ?? '';
@@ -131,7 +149,7 @@ const byName = () => {
   for (const d of Object.values(cache)) (m.get(d.name) ?? m.set(d.name, []).get(d.name)!).push(d);
   return m;
 };
-let cacheByName = byName();
+let cacheByName = new Map<string, Derived[]>();
 const saveCache = () => { mkdirSync('scripts/.cache', { recursive: true }); writeFileSync(CACHE, JSON.stringify(cache)); };
 
 /** Saved facing/zone for this beach: same OSM id and moved < 150 m, or same name within 400 m. */
@@ -142,27 +160,56 @@ function reusable(id: string, lat: number, lon: number, name: string): Derived |
 }
 
 // ---------- 1. beaches ----------
-console.log('Fetching named beaches from Overpass…');
-const boxes = TERRITORY_BOXES.map(({ box: [s, w, n, e] }) => `nwr["natural"="beach"]["name"](${s},${w},${n},${e});`).join('');
-const osm = await overpass(
-  `[out:json][timeout:240];area["ISO3166-1"="US"][admin_level=2]->.us;` +
-  `(nwr["natural"="beach"]["name"](area.us);${boxes});out center tags;`,
-);
 interface Raw { id: string; name: string; lat: number; lon: number; tags: Record<string, string> }
-const seen = new Set<string>();
-const raw: Raw[] = [];
-for (const e of osm.elements as any[]) {
-  const lat = e.lat ?? e.center?.lat, lon = e.lon ?? e.center?.lon;
-  const id = e.type[0] + e.id;
-  if (lat == null || lon == null || !e.tags?.name || seen.has(id)) continue;
-  seen.add(id);
-  raw.push({ id, name: e.tags.name, lat, lon, tags: e.tags });
-}
-console.log(`  ${raw.length} named beaches`);
+interface Fetched { raw: Raw[]; name: string; countries: string[]; areaOf: Map<string, string>; areaNames: Record<string, string> }
 
-// ---------- 2. facing, zone and state for new or moved beaches ----------
-const needWork = raw.filter((r) => !reusable(r.id, r.lat, r.lon, r.name));
-console.log(`  reusing facing/zone for ${raw.length - needWork.length}, working out ${needWork.length}`);
+function toRaw(elements: any[]): Raw[] {
+  const seen = new Set<string>(), raw: Raw[] = [];
+  for (const e of elements) {
+    const lat = e.lat ?? e.center?.lat, lon = e.lon ?? e.center?.lon;
+    const id = e.type[0] + e.id;
+    if (lat == null || lon == null || !e.tags?.name || seen.has(id)) continue;
+    seen.add(id);
+    raw.push({ id, name: e.tags.name, lat, lon, tags: e.tags });
+  }
+  return raw;
+}
+
+/** The U.S. region: the 50 states and DC, plus the territory boxes (which include the BVI). */
+async function fetchUS(): Promise<Fetched> {
+  const boxes = TERRITORY_BOXES.map(({ box: [s, w, n, e] }) => `nwr["natural"="beach"]["name"](${s},${w},${n},${e});`).join('');
+  const osm = await overpass(
+    `[out:json][timeout:240];area["ISO3166-1"="US"][admin_level=2]->.us;` +
+    `(nwr["natural"="beach"]["name"](area.us);${boxes});out center tags;`,
+  );
+  return { raw: toRaw(osm.elements), name: 'United States & territories', countries: ['US', 'VG'], areaOf: new Map(), areaNames: {} };
+}
+
+/**
+ * A country: its named beaches, then for each ISO 3166-2 subdivision (admin_level 4) the ids of the
+ * beaches inside it. In the output each subdivision's area element comes just before its ids.
+ */
+async function fetchCountry(cc: string): Promise<Fetched> {
+  const osm = await overpass(
+    `[out:json][timeout:900];area["ISO3166-1"="${cc}"][admin_level=2]->.c;.c out tags;` +
+    `nwr["natural"="beach"]["name"](area.c);out center tags;` +
+    `rel["boundary"="administrative"]["admin_level"="4"]["ISO3166-2"~"^${cc}-"];map_to_area->.subs;` +
+    `foreach.subs->.s(.s out tags;nwr["natural"="beach"]["name"](area.s);out ids;);`,
+  );
+  const els = osm.elements as any[];
+  const country = els.find((e) => e.type === 'area' && e.tags?.['ISO3166-1'] === cc);
+  if (!country) throw new Error(`No country with ISO 3166-1 code ${cc} in OSM`);
+  const name = country.tags['name:en'] ?? country.tags.name ?? cc;
+  const areaOf = new Map<string, string>(), areaNames: Record<string, string> = { [`${cc}-`]: name };
+  let sub: string | null = null;
+  const beaches: any[] = [];
+  for (const e of els) {
+    if (e.type === 'area') { sub = e.tags?.['ISO3166-2'] ?? null; if (sub) areaNames[sub] = e.tags['name:en'] ?? e.tags.name ?? sub; continue; }
+    if (e.tags) beaches.push(e);               // the country-wide list, with tags
+    else if (sub) areaOf.set(e.type[0] + e.id, sub);
+  }
+  return { raw: toRaw(beaches), name, countries: [cc], areaOf, areaNames };
+}
 
 type Seg = { a: [number, number]; b: [number, number]; brg: number };
 function facingFrom(segs: Seg[], lat: number, lon: number): number | null {
@@ -195,116 +242,170 @@ async function zoneFor(lat: number, lon: number, facing: number | null): Promise
   return null;
 }
 
-// Work in batches: coastline for the batch, then each beach's zone; save after every batch so an
-// interrupted first build resumes where it stopped.
-const BATCH = 80;
-for (let i = 0; i < needWork.length; i += BATCH) {
-  const batch = needWork.slice(i, i + BATCH);
-  const around = batch.map((r) => `way["natural"="coastline"](around:1600,${r.lat},${r.lon});`).join('');
-  const coast = await overpass(`[out:json][timeout:180];(${around});out geom;`);
-  await pool(batch, 6, async (r) => {
-    const segs: Seg[] = [];
-    for (const way of coast.elements as any[]) {
-      const g = way.geometry as { lat: number; lon: number }[] | undefined;
-      if (!g) continue;
-      for (let k = 0; k < g.length - 1; k++) {
-        if (Math.abs(g[k].lat - r.lat) > 0.03 || Math.abs(g[k].lon - r.lon) > 0.04) continue; // nearby only
-        segs.push({ a: toXY(g[k].lat, g[k].lon, r.lat), b: toXY(g[k + 1].lat, g[k + 1].lon, r.lat), brg: bearing(g[k].lat, g[k].lon, g[k + 1].lat, g[k + 1].lon) });
+// ---------- 4. one region, start to finish ----------
+async function buildRegion(region: string): Promise<RegionInfo & { areas: Record<string, string> }> {
+  const cc = region.toUpperCase(), isUS = region === 'us';
+  const prev = previousFile(region);
+  seedCache(prev);
+  cacheByName = byName();
+
+  console.log(`\n[${region}] Fetching named beaches from Overpass…`);
+  const f = isUS ? await fetchUS() : await fetchCountry(cc);
+  const raw = f.raw;
+  console.log(`  ${raw.length} named beaches${isUS ? '' : ` in ${f.name}, ${Object.keys(f.areaNames).length - 1} subdivisions`}`);
+
+  const needWork = raw.filter((r) => !reusable(r.id, r.lat, r.lon, r.name));
+  console.log(`  reusing facing/zone for ${raw.length - needWork.length}, working out ${needWork.length}`);
+
+  // Work in batches: coastline for the batch, then (U.S.) each beach's zone; save after every batch
+  // so an interrupted first build resumes where it stopped.
+  const BATCH = 80;
+  for (let i = 0; i < needWork.length; i += BATCH) {
+    const batch = needWork.slice(i, i + BATCH);
+    const around = batch.map((r) => `way["natural"="coastline"](around:1600,${r.lat},${r.lon});`).join('');
+    const coast = await overpass(`[out:json][timeout:180];(${around});out geom;`);
+    await pool(batch, 6, async (r) => {
+      const segs: Seg[] = [];
+      for (const way of coast.elements as any[]) {
+        const g = way.geometry as { lat: number; lon: number }[] | undefined;
+        if (!g) continue;
+        for (let k = 0; k < g.length - 1; k++) {
+          if (Math.abs(g[k].lat - r.lat) > 0.03 || Math.abs(g[k].lon - r.lon) > 0.04) continue; // nearby only
+          segs.push({ a: toXY(g[k].lat, g[k].lon, r.lat), b: toXY(g[k + 1].lat, g[k + 1].lon, r.lat), brg: bearing(g[k].lat, g[k].lon, g[k + 1].lat, g[k + 1].lon) });
+        }
       }
-    }
-    const facing = facingFrom(segs, r.lat, r.lon);
-    const territory = territoryAt(r.lat, r.lon);
-    let zone: string | null = null;
-    let area = territory ?? '';
-    if (!territory || AREAS[territory]?.nws) {
-      const z = await zoneFor(r.lat, r.lon, facing);
-      if (z) { zone = z.zone; area ||= z.state; }
-    }
-    cache[r.id] = { facing, inland: facing === null, zone, area, lat: r.lat, lon: r.lon, name: r.name };
-  });
+      const facing = facingFrom(segs, r.lat, r.lon);
+      let zone: string | null = null, area = '';
+      if (isUS) {
+        const territory = territoryAt(r.lat, r.lon);
+        area = territory ?? '';
+        if (!territory || AREAS[territory]?.nws) {
+          const z = await zoneFor(r.lat, r.lon, facing);
+          if (z) { zone = z.zone; area ||= z.state; }
+        }
+      } else area = f.areaOf.get(r.id) ?? '';
+      cache[r.id] = { facing, inland: facing === null, zone, area, lat: r.lat, lon: r.lon, name: r.name };
+    });
+    saveCache();
+    console.log(`  facing${isUS ? ' and zones' : ''}: ${Math.min(i + BATCH, needWork.length)}/${needWork.length} (${Math.round(remaining() / 1000)}s of budget left)`);
+  }
   saveCache();
-  console.log(`  facing and zones: ${Math.min(i + BATCH, needWork.length)}/${needWork.length} (${Math.round(remaining() / 1000)}s of budget left)`);
-}
-saveCache();
-cacheByName = byName();
+  cacheByName = byName();
 
-// Beaches whose state still isn't known (no land zone nearby): borrow the nearest known one's.
-const known = Object.values(cache).filter((d) => d.area);
-for (const r of raw) {
-  const d = reusable(r.id, r.lat, r.lon, r.name)!;
-  if (d.area) continue;
-  let best = '', bestD = 50_000;
-  for (const k of known) { const m = metres(r.lat, r.lon, k.lat, k.lon); if (m < bestD) { bestD = m; best = k.area; } }
-  d.area = best || 'US';
-}
+  // Outside the U.S. the subdivision comes fresh from OSM every run. Beaches still without an area
+  // (in the water past the boundary, or no zone nearby): borrow the nearest known one's.
+  const inRegion = (area: string) => (isUS ? !!area && !area.includes('-') : area.startsWith(`${cc}-`) && area.length > cc.length + 1);
+  for (const r of raw) { const sub = f.areaOf.get(r.id); if (sub) reusable(r.id, r.lat, r.lon, r.name)!.area = sub; }
+  const known = raw.map((r) => reusable(r.id, r.lat, r.lon, r.name)!).filter((d) => inRegion(d.area));
+  for (const r of raw) {
+    const d = reusable(r.id, r.lat, r.lon, r.name)!;
+    if (inRegion(d.area)) continue;
+    let best = '', bestD = 50_000;
+    for (const k of known) { const m = metres(r.lat, r.lon, k.lat, k.lon); if (m < bestD) { bestD = m; best = k.area; } }
+    d.area = best || (isUS ? 'US' : `${cc}-`);
+  }
+  // ---------- assemble ----------
+  const yes = (v?: string) => (v === 'yes' ? true : v === 'no' ? false : undefined);
+  const beaches: Beach[] = [];
+  for (const r of raw) {
+    const t = r.tags;
+    const d = reusable(r.id, r.lat, r.lon, r.name)!;
+    const alt = [t['name:en'], t['name:es'], t['name:fr'], t.alt_name, t.short_name].filter((n): n is string => !!n && n !== t.name);
+    const b: Beach = {
+      id: r.id,
+      name: r.name,
+      lat: +r.lat.toFixed(5),
+      lon: +r.lon.toFixed(5),
+      area: d.area,
+      island: findIsland(r.lat, r.lon)?.id ?? null,
+      facing: d.facing,
+      zone: d.zone,
+    };
+    if (d.inland) b.inland = true;
+    if (t.surface) b.surface = t.surface;
+    if (yes(t.supervised) !== undefined) b.lifeguard = yes(t.supervised);
+    if (yes(t.fee) !== undefined) b.fee = yes(t.fee);
+    if (t.access) b.access = t.access;
+    if (t.wheelchair) b.wheelchair = t.wheelchair;
+    if (t.nudism) b.nudism = t.nudism;
+    if (t.dog) b.dog = t.dog;
+    if (t.wikidata) b.wikidata = t.wikidata;
+    if (t.website || t['contact:website']) b.website = t.website || t['contact:website'];
+    if (alt.length) b.altNames = [...new Set(alt)];
+    beaches.push(b);
+  }
 
-// ---------- 4. assemble ----------
-const yes = (v?: string) => (v === 'yes' ? true : v === 'no' ? false : undefined);
-const beaches: Beach[] = [];
-for (const r of raw) {
-  const t = r.tags;
-  const d = reusable(r.id, r.lat, r.lon, r.name)!;
-  const alt = [t['name:en'], t['name:es'], t.alt_name, t.short_name].filter((n): n is string => !!n && n !== t.name);
-  const b: Beach = {
-    id: r.id,
-    name: r.name,
-    lat: +r.lat.toFixed(5),
-    lon: +r.lon.toFixed(5),
-    area: d.area,
-    island: findIsland(r.lat, r.lon)?.id ?? null,
-    facing: d.facing,
-    zone: d.zone,
+  // Merge duplicates: same name within 400 m (OSM often splits one beach into several ways).
+  const merged: Beach[] = [];
+  const grid = new Map<string, Beach[]>();
+  const cellOf = (lat: number, lon: number): [number, number] => [Math.floor(lat * 50), Math.floor(lon * 50)];
+  for (const b of beaches) {
+    const [cy, cx] = cellOf(b.lat, b.lon);
+    let dup: Beach | undefined;
+    for (let dy = -1; dy <= 1 && !dup; dy++)
+      for (let dx = -1; dx <= 1 && !dup; dx++)
+        dup = grid.get(`${cy + dy},${cx + dx}`)?.find((m) => m.name === b.name && metres(m.lat, m.lon, b.lat, b.lon) < 400);
+    if (dup) {
+      for (const k of Object.keys(b) as (keyof Beach)[]) if (dup[k] === undefined) (dup as any)[k] = b[k];
+    } else {
+      merged.push(b);
+      const k = `${cy},${cx}`;
+      (grid.get(k) ?? grid.set(k, []).get(k)!).push(b);
+    }
+  }
+  merged.sort((a, b) => a.area.localeCompare(b.area) || a.name.localeCompare(b.name));
+
+  // Guard against a partial Overpass answer silently shrinking the site (override with --force).
+  const previous = prev?.beaches.length ?? 0;
+  if (previous && merged.length < previous * 0.8 && !FORCE) {
+    throw new Error(`refusing to write ${merged.length} beaches vs ${previous} before. Rerun with --force if that's expected.`);
+  }
+  if (!merged.length) throw new Error('no beaches found');
+  const generated = new Date().toISOString();
+  const out: BeachFile = {
+    generated,
+    source: `OpenStreetMap contributors (ODbL), via Overpass API${isUS ? '; NWS forecast zones' : ''}`,
+    beaches: merged,
   };
-  if (d.inland) b.inland = true;
-  if (t.surface) b.surface = t.surface;
-  if (yes(t.supervised) !== undefined) b.lifeguard = yes(t.supervised);
-  if (yes(t.fee) !== undefined) b.fee = yes(t.fee);
-  if (t.access) b.access = t.access;
-  if (t.wheelchair) b.wheelchair = t.wheelchair;
-  if (t.nudism) b.nudism = t.nudism;
-  if (t.dog) b.dog = t.dog;
-  if (t.wikidata) b.wikidata = t.wikidata;
-  if (t.website || t['contact:website']) b.website = t.website || t['contact:website'];
-  if (alt.length) b.altNames = [...new Set(alt)];
-  beaches.push(b);
+  mkdirSync(`${DATA}/beaches`, { recursive: true });
+  writeFileSync(`${DATA}/${fileOf(region)}`, JSON.stringify(out));
+
+  const byArea = new Map<string, number>();
+  for (const b of merged) byArea.set(b.area, (byArea.get(b.area) ?? 0) + 1);
+  console.log(`  wrote ${merged.length} beaches to ${DATA}/${fileOf(region)}`);
+  console.log('  ' + [...byArea].sort((a, b) => b[1] - a[1]).map(([a, n]) => `${a} ${n}`).join(', '));
+  console.log(`  lake/river: ${merged.filter((b) => b.inland).length}${isUS ? `, no NWS zone: ${merged.filter((b) => !b.zone).length}` : ''}`);
+
+  // Bounds for the Jump to menu: the middle 99% of beaches, so a stray far-off island doesn't stretch it.
+  const q = (xs: number[], p: number) => xs[Math.min(xs.length - 1, Math.max(0, Math.round(p * (xs.length - 1))))];
+  const lats = merged.map((b) => b.lat).sort((a, b) => a - b), lons = merged.map((b) => b.lon).sort((a, b) => a - b);
+  for (const k of Object.keys(f.areaNames)) if (k !== `${cc}-` && !byArea.has(k)) delete f.areaNames[k];
+  if (!byArea.has(`${cc}-`)) delete f.areaNames[`${cc}-`];
+  return {
+    id: region, name: f.name, countries: f.countries, file: fileOf(region), count: merged.length, generated,
+    bounds: [[q(lats, 0.005), q(lons, 0.005)], [q(lats, 0.995), q(lons, 0.995)]],
+    areas: { ...f.areaNames, ...(isUS ? {} : { [`${cc}-`]: f.name }) },
+  };
 }
 
-// Merge duplicates: same name within 400 m (OSM often splits one beach into several ways).
-const merged: Beach[] = [];
-const grid = new Map<string, Beach[]>();
-const cellOf = (lat: number, lon: number): [number, number] => [Math.floor(lat * 50), Math.floor(lon * 50)];
-for (const b of beaches) {
-  const [cy, cx] = cellOf(b.lat, b.lon);
-  let dup: Beach | undefined;
-  for (let dy = -1; dy <= 1 && !dup; dy++)
-    for (let dx = -1; dx <= 1 && !dup; dx++)
-      dup = grid.get(`${cy + dy},${cx + dx}`)?.find((m) => m.name === b.name && metres(m.lat, m.lon, b.lat, b.lon) < 400);
-  if (dup) {
-    for (const k of Object.keys(b) as (keyof Beach)[]) if (dup[k] === undefined) (dup as any)[k] = b[k];
-  } else {
-    merged.push(b);
-    const k = `${cy},${cx}`;
-    (grid.get(k) ?? grid.set(k, []).get(k)!).push(b);
+// ---------- 5. every region, then the index ----------
+const failed: string[] = [];
+for (const region of REGIONS) {
+  try {
+    const info = await buildRegion(region);
+    const { areas, ...entry } = info;
+    index.regions = [...index.regions.filter((r) => r.id !== region), entry];
+    for (const k of Object.keys(index.areas)) if (k.startsWith(`${region.toUpperCase()}-`)) delete index.areas[k];
+    Object.assign(index.areas, areas);
+  } catch (err) {
+    failed.push(region);
+    console.error(`[${region}] failed: ${(err as Error).message}${previousFile(region) ? ' (keeping the committed file)' : ''}`);
   }
 }
-merged.sort((a, b) => a.area.localeCompare(b.area) || a.name.localeCompare(b.name));
-
-// Guard against a partial Overpass answer silently shrinking the site (override with --force).
-const previous = prevFile?.beaches.length ?? 0;
-if (previous && merged.length < previous * 0.8 && !process.argv.includes('--force')) {
-  console.error(`Refusing to write: ${merged.length} beaches vs ${previous} before. Rerun with --force if that's expected.`);
-  process.exit(1);
-}
-const out: BeachFile = {
-  generated: new Date().toISOString(),
-  source: 'OpenStreetMap contributors (ODbL), via Overpass API; NWS forecast zones',
-  beaches: merged,
-};
-mkdirSync('public/data', { recursive: true });
-writeFileSync(OUT, JSON.stringify(out));
-
-const byArea = new Map<string, number>();
-for (const b of merged) byArea.set(b.area, (byArea.get(b.area) ?? 0) + 1);
-console.log(`\nWrote ${merged.length} beaches to ${OUT}`);
-console.log('  ' + [...byArea].sort((a, b) => b[1] - a[1]).map(([a, n]) => `${a} ${n}`).join(', '));
-console.log(`  lake/river: ${merged.filter((b) => b.inland).length}, no NWS zone: ${merged.filter((b) => !b.zone).length}`);
+// A first build that moves the single-file data into the regions layout.
+if (!index.regions.some((r) => r.id === 'us') && existsSync(LEGACY)) failed.push('us (still in beaches.json: run with us)');
+index.regions.sort((a, b) => (a.id === 'us' ? -1 : b.id === 'us' ? 1 : a.name.localeCompare(b.name)));
+index.generated = new Date().toISOString();
+if (index.regions.length) writeFileSync(INDEX, JSON.stringify(index, null, 1));
+console.log(`\n${INDEX}: ${index.regions.map((r) => `${r.id} ${r.count}`).join(', ')} · ${index.regions.reduce((t, r) => t + r.count, 0)} beaches`);
+if (failed.length) { console.error(`Failed: ${failed.join(', ')}`); process.exit(1); }

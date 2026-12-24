@@ -1,8 +1,8 @@
 // The About page: how scoring works (read from the same tables rank.ts uses), data sources and
 // attribution, source code, and statistics about the beach data.
 
-import type { Beach } from './types.ts';
-import { AREAS } from './regions.ts';
+import type { Beach, RegionInfo } from './types.ts';
+import { AREAS, countryName, countryOf } from './regions.ts';
 import { ACTIVITIES, LIMITS, RANGES, WEIGHTS, fmtKm, fmtTemp, fmtWave, fmtWind, type Units } from './rank.ts';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -13,6 +13,7 @@ const OUTSIDE_US = ['VG'];
 
 export interface AboutInput {
   beaches: Beach[];
+  regions: RegionInfo[];
   generated?: string;
   units: Units;
   repoUrl: string;
@@ -30,7 +31,7 @@ export function aboutHtml(a: AboutInput): string {
     <nav class="about-nav" aria-label="On this page">
       <a href="#about-scoring">Scoring</a><a href="#about-stats">Beach stats</a><a href="#about-visitors">Visitor ratings</a><a href="#about-data">Data &amp; credits</a><a href="#about-source">Source code</a>
     </nav>
-    <p>Find a Beach ranks nearby beaches for swimming, snorkeling, surfing or relaxing, using live weather, wave, tide and safety-alert data. It covers the 50 states, DC, the U.S. territories and the British Virgin Islands. It’s free, non-commercial and runs entirely in your browser.</p>
+    <p>Find a Beach ranks nearby beaches for swimming, snorkeling, surfing or relaxing, using live weather, wave, tide and safety-alert data. It covers ${coverage(a.regions)}. It’s free, non-commercial and runs entirely in your browser.</p>
     <p class="about-warn"><strong>⚠️ Not a substitute for lifeguards or posted flags.</strong> Conditions are forecasts and can be wrong, especially close to shore. When in doubt, don’t go out.</p>
     ${scoring(a)}
     ${stats(a)}
@@ -128,6 +129,13 @@ function scoring(a: AboutInput): string {
     <div class="about-acts">${activities}</div>`;
 }
 
+/** The regions covered, in a sentence. */
+function coverage(regions: RegionInfo[]): string {
+  const us = 'the 50 states, DC, the U.S. territories and the British Virgin Islands';
+  const parts = regions.length ? regions.map((r) => (r.id === 'us' ? us : esc(r.name))) : [us];
+  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join('; ')}; and ${parts[parts.length - 1]}`;
+}
+
 // ---------- stats ----------
 function stats(a: AboutInput): string {
   const bs = a.beaches;
@@ -140,20 +148,29 @@ function stats(a: AboutInput): string {
   }
   const sea = bs.filter((b) => !b.inland).length;
   const max = Math.max(...[...by.values()].map((s) => s.n));
-  const name = (code: string) => AREAS[code]?.name ?? (code === 'US' ? 'Unassigned (no state found)' : code);
+  // "<country>-": no subdivision found; for a country without any (Bermuda) that's simply the country.
+  const name = (code: string) => code === 'US' ? 'Unassigned (no state found)'
+    : code.endsWith('-') ? ([...by.keys()].some((k) => k !== code && countryOf(k) === countryOf(code)) ? 'Unassigned (no province or state found)' : countryName(countryOf(code)))
+    : AREAS[code]?.name ?? code;
   const pct = (n: number) => `${Math.round((100 * n) / bs.length)}%`;
   const table = (title: string, codes: string[]) => {
     const list = codes.filter((c) => by.has(c)).sort((x, y) => by.get(y)!.n - by.get(x)!.n || name(x).localeCompare(name(y)));
     if (!list.length) return '';
     const total = list.reduce((t, c) => t + by.get(c)!.n, 0);
-    return `<h4>${title} <span class="small">· ${total.toLocaleString()} beaches in ${list.length}</span></h4>
+    return `<h4>${title} <span class="small">· ${total.toLocaleString()} beach${total === 1 ? '' : 'es'}${list.length > 1 ? ` in ${list.length}` : ''}</span></h4>
       <table class="stable"><thead><tr><th>Name</th><th class="num">Beaches</th><th class="num" title="Sea beaches">🏖️</th><th class="num" title="Lake and river beaches">🏞️</th><th class="abar-h" aria-hidden="true"></th></tr></thead><tbody>
       ${list.map((c) => { const s = by.get(c)!; return `<tr><td>${esc(name(c))}</td><td class="num">${s.n.toLocaleString()}</td><td class="num">${s.sea.toLocaleString()}</td><td class="num">${s.lake.toLocaleString()}</td>
         <td class="abar" aria-hidden="true"><span class="sea" style="width:${(100 * s.sea) / max}%"></span><span class="lake" style="width:${(100 * s.lake) / max}%"></span></td></tr>`; }).join('')}
       </tbody></table>`;
   };
-  const states = Object.keys(AREAS).filter((c) => !TERRITORIES.includes(c) && !OUTSIDE_US.includes(c));
-  const covered = [...by.keys()].filter((c) => AREAS[c]).length;
+  const states = Object.keys(AREAS).filter((c) => !TERRITORIES.includes(c) && !OUTSIDE_US.includes(c) && countryOf(c) === 'US');
+  const covered = [...by.keys()].filter((c) => AREAS[c] && !c.endsWith('-')).length;
+  const us = bs.filter((b) => countryOf(b.area) === 'US');
+  // Other countries, biggest first, each with its provinces or states.
+  const others = [...new Set([...by.keys()].map(countryOf))].filter((c) => c !== 'US' && c !== 'VG')
+    .map((c) => ({ c, codes: [...by.keys()].filter((k) => countryOf(k) === c) }))
+    .sort((x, y) => y.codes.reduce((t, k) => t + by.get(k)!.n, 0) - x.codes.reduce((t, k) => t + by.get(k)!.n, 0));
+  const countries = new Set([...by.keys()].map(countryOf)).size;
   const generated = a.generated ? new Date(a.generated) : null;
   return `
     <h3 id="about-stats">Beach stats</h3>
@@ -161,8 +178,9 @@ function stats(a: AboutInput): string {
       <div class="stat"><span class="sv">${bs.length.toLocaleString()}</span><span class="sl">named beaches</span></div>
       <div class="stat"><span class="sv">${sea.toLocaleString()}</span><span class="sl">🏖️ sea (${pct(sea)})</span></div>
       <div class="stat"><span class="sv">${(bs.length - sea).toLocaleString()}</span><span class="sl">🏞️ lake &amp; river (${pct(bs.length - sea)})</span></div>
-      <div class="stat"><span class="sv">${covered} <small>of ${Object.keys(AREAS).length}</small></span><span class="sl">states, DC &amp; territories with beaches</span></div>
-      <div class="stat"><span class="sv">${pct(bs.filter((b) => b.zone).length)}</span><span class="sl">📡 in an NWS alert zone</span></div>
+      ${others.length ? `<div class="stat"><span class="sv">${countries}</span><span class="sl">🌎 countries</span></div>` : ''}
+      <div class="stat"><span class="sv">${covered}</span><span class="sl">${others.length ? 'states, provinces &amp; territories' : 'states, DC &amp; territories'} with beaches</span></div>
+      ${us.length ? `<div class="stat"><span class="sv">${Math.round((100 * us.filter((b) => b.zone).length) / us.length)}%</span><span class="sl">📡 of U.S. beaches in an NWS alert zone</span></div>` : ''}
       <div class="stat"><span class="sv">${pct(bs.filter((b) => b.lifeguard !== undefined).length)}</span><span class="sl">🛟 with lifeguard info in OSM</span></div>
     </div>
     <p class="small">Only beaches with a name in OpenStreetMap are included.${generated ? ` Beach list built ${generated.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}.` : ''} Missing a beach? Add or name it in ${ext('https://www.openstreetmap.org/', 'OpenStreetMap')} and it’ll appear after a future rebuild.</p>
@@ -170,7 +188,9 @@ function stats(a: AboutInput): string {
     ${table('States and DC', states)}
     ${table('U.S. territories', TERRITORIES)}
     ${table('Outside the U.S.', OUTSIDE_US)}
-    ${table('Other', [...by.keys()].filter((c) => !AREAS[c]))}`;
+    ${others.map(({ c, codes }) => table(esc(countryName(c)), codes)).join('')}
+    ${table('Other', [...by.keys()].filter((c) => !AREAS[c] && countryOf(c) === 'US' && c !== 'US'))}
+    ${table('Unassigned', by.has('US') ? ['US'] : [])}`;
 }
 
 // ---------- data, credits, source ----------
@@ -182,8 +202,8 @@ function credits(a: AboutInput): string {
       <li><span>🗺️</span><div><strong>Map tiles:</strong> © ${ext('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors')}, served by the OpenStreetMap Foundation under its ${ext('https://operations.osmfoundation.org/policies/tiles/', 'tile usage policy')}. Map library: ${ext('https://leafletjs.com/', 'Leaflet')} (BSD-2-Clause).</div></li>
       <li><span>🛰️</span><div><strong>Satellite view:</strong> ${ext('https://s2maps.eu/', 'Sentinel-2 cloudless')} by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024), under ${ext('https://creativecommons.org/licenses/by-nc-sa/4.0/', 'CC BY-NC-SA 4.0')}. Place names and points of interest on it: © OpenStreetMap contributors, via ${ext('https://openfreemap.org/', 'OpenFreeMap')} and ${ext('https://openmaptiles.org/', 'OpenMapTiles')}, drawn with ${ext('https://maplibre.org/', 'MapLibre')}.</div></li>
       <li><span>🌤️</span><div><strong>Weather, waves, tides and place search:</strong> ${ext('https://open-meteo.com/', 'Open-Meteo')}, under ${ext('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0')}. Used on its free, non-commercial plan.</div></li>
-      <li><span>📡</span><div><strong>Alerts and forecast zones:</strong> ${ext('https://www.weather.gov/', 'U.S. National Weather Service')} (${ext('https://www.weather.gov/documentation/services-web-api', 'api.weather.gov')}), a U.S. government work in the public domain.</div></li>
-      <li><span>💧</span><div><strong>Water quality:</strong> not measured here. Each beach links to its state or territory’s monitoring program, the ${ext('https://www.epa.gov/beaches', 'EPA')} or the ${ext('https://www.theswimguide.org/', 'Swim Guide')}.</div></li>
+      <li><span>📡</span><div><strong>Alerts and forecast zones:</strong> ${ext('https://www.weather.gov/', 'U.S. National Weather Service')} (${ext('https://www.weather.gov/documentation/services-web-api', 'api.weather.gov')}), a U.S. government work in the public domain. U.S. beaches only: elsewhere, check local notices.</div></li>
+      <li><span>💧</span><div><strong>Water quality:</strong> not measured here. Each beach links to its state, territory or country’s monitoring program, the ${ext('https://www.epa.gov/beaches', 'EPA')} or the ${ext('https://www.theswimguide.org/', 'Swim Guide')}.</div></li>
     </ul>
     <h3 id="about-source">Source code</h3>
     <p>Find a Beach is open source under the ${ext('https://www.gnu.org/licenses/gpl-3.0.html', 'GPL-3.0')} license. Code, issues and the beach-data build script are on ${ext(a.repoUrl, 'GitHub')}. Found a bug or a wrong beach? ${ext(`${a.repoUrl}/issues`, 'Open an issue')}.</p>

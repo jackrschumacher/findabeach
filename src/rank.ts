@@ -6,7 +6,7 @@
 
 import type { Beach } from './types.ts';
 import type { Alert, Conditions } from './conditions.ts';
-import { AREAS, areaName } from './regions.ts';
+import { AREAS, areaName, countryName, countryOf } from './regions.ts';
 
 export type Activity = 'swim' | 'snorkel' | 'surf' | 'relax';
 
@@ -277,7 +277,8 @@ export function rankBeach(
     score -= LIMITS.otherIslandPenalty;
     reasons.push({ text: 'On another island: needs a ferry, boat or flight', effect: 'bad', icon: '⛴️', short: 'Island' });
   }
-  if (AREAS[beach.area] && !AREAS[beach.area].nws) reasons.push({ text: `NWS alerts don’t cover ${areaName(beach.area)}: check local notices`, effect: 'unknown', icon: '📡', short: '?' });
+  if (countryOf(beach.area) !== 'US' && countryOf(beach.area) !== 'VG') reasons.push({ text: `Official weather alerts for ${countryName(countryOf(beach.area))} aren’t included: check local notices`, effect: 'unknown', icon: '📡', short: '?' });
+  else if (AREAS[beach.area] && !AREAS[beach.area].nws) reasons.push({ text: `NWS alerts don’t cover ${areaName(beach.area)}: check local notices`, effect: 'unknown', icon: '📡', short: '?' });
   else if (!beach.zone) reasons.push({ text: 'No NWS alert zone found for this beach: check local notices', effect: 'unknown', icon: '📡', short: '?' });
   else if (allAlerts === null) reasons.push({ text: 'NWS alerts unavailable right now', effect: 'unknown', icon: '📡', short: '?' });
   if (cond.uv !== undefined && cond.uv >= 8) reasons.push({ text: `UV index ${Math.round(cond.uv)}: very high, use sun protection`, effect: 'ok', icon: '🔆', short: `UV ${Math.round(cond.uv)}` });

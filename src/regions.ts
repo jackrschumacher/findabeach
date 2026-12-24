@@ -1,4 +1,5 @@
-// Areas (states, DC, territories, plus the British Virgin Islands) and named islands.
+// Areas (U.S. states, DC, territories and the British Virgin Islands; subdivisions of other
+// countries come from public/data/index.json), countries, and named islands.
 // Shared by the app and scripts/build-beaches.ts.
 
 export interface AreaInfo {
@@ -33,6 +34,28 @@ export const AREAS: Record<string, AreaInfo> = {
 };
 
 export const areaName = (code: string) => AREAS[code]?.name ?? code;
+
+/** Countries with their own water-quality pointer; any other country gets the generic one. */
+export const COUNTRIES: Record<string, { name: string; waterQuality: AreaInfo['waterQuality'] }> = {
+  US: { name: 'United States', waterQuality: EPA },
+  VG: { name: 'British Virgin Islands', waterQuality: AREAS.VG.waterQuality },
+  CA: { name: 'Canada', waterQuality: { label: 'Swim Guide and provincial beach monitoring', url: 'https://www.theswimguide.org/' } },
+  MX: { name: 'Mexico', waterQuality: { label: 'COFEPRIS beach water quality (Playas limpias)', url: 'https://www.gob.mx/cofepris' } },
+};
+const LOCAL_WQ = { label: 'Swim Guide and local beach notices', url: 'https://www.theswimguide.org/' };
+
+/** ISO 3166-1 country of an area code: "CA-ON" → CA, "VG" → VG, U.S. states and territories → US. */
+export const countryOf = (area: string) => (area.includes('-') ? area.slice(0, area.indexOf('-')) : area === 'VG' ? 'VG' : 'US');
+export const countryName = (cc: string) => COUNTRIES[cc]?.name ?? cc;
+
+/** Register subdivision names from the data index ("CA-ON": "Ontario"). None of them have NWS alerts. */
+export function addAreas(names: Record<string, string>) {
+  for (const [code, name] of Object.entries(names)) {
+    const cc = countryOf(code);
+    if (code === `${cc}-`) COUNTRIES[cc] ??= { name, waterQuality: LOCAL_WQ };
+    AREAS[code] ??= { name, nws: false, waterQuality: COUNTRIES[cc]?.waterQuality ?? LOCAL_WQ };
+  }
+}
 
 /**
  * Territory boxes [south, west, north, east] for beaches that sit outside the 50-state boundary.
@@ -106,6 +129,13 @@ export const ISLANDS: Island[] = [
   { id: 'channel', name: 'Channel Islands', area: 'CA', box: [33.9, -120.5, 34.1, -119.35], center: [34.0, -119.9] },
   { id: 'sanjuans', name: 'San Juan Islands', area: 'WA', box: [48.4, -123.25, 48.8, -122.75], center: [48.55, -123.0] },
   { id: 'kodiak', name: 'Kodiak Island', area: 'AK', box: [57.0, -154.8, 58.0, -152.0], center: [57.5, -153.4] },
+  // Canada
+  { id: 'torontoislands', name: 'Toronto Islands', area: 'CA-ON', box: [43.605, -79.4, 43.633, -79.335], center: [43.62, -79.37] },
+  { id: 'madeleine', name: 'Îles de la Madeleine', area: 'CA-QC', box: [47.2, -62.05, 47.65, -61.3], center: [47.4, -61.8] },
+  // Mexico
+  { id: 'cozumel', name: 'Cozumel', area: 'MX-ROO', box: [20.25, -87.05, 20.6, -86.7], center: [20.42, -86.92] },
+  { id: 'mujeres', name: 'Isla Mujeres', area: 'MX-ROO', box: [21.19, -86.76, 21.27, -86.69], center: [21.23, -86.73] },
+  { id: 'holbox', name: 'Holbox', area: 'MX-ROO', box: [21.5, -87.4, 21.63, -87.05], center: [21.53, -87.3] },
 ];
 
 const CARIB = TERRITORY_BOXES[0].box;
@@ -136,7 +166,7 @@ export function territoryAt(lat: number, lon: number): string | undefined {
 
 export const islandName = (id: string | null | undefined) => (id ? ISLANDS.find((i) => i.id === id)?.name ?? id : undefined);
 
-/** Regions to jump to on the map. */
+/** Regions to jump to on the map. Regions from the data index (Canada, Mexico…) are added at startup. */
 export const JUMPS: { label: string; bounds: [[number, number], [number, number]] }[] = [
   { label: 'Contiguous U.S.', bounds: [[24.3, -125], [49.4, -66.9]] },
   { label: 'Alaska', bounds: [[51, -170], [71.5, -130]] },
