@@ -670,3 +670,7 @@ div.card .ic .ic-i { font-size: 0.9rem; }
 .mp-old { font-size: 0.75rem; padding: 2px 7px; border-radius: 999px; color: var(--muted); border: 1px dashed var(--line); }
 .tg-hint { margin: 4px 2px 0; }
 .tide:focus:not(:focus-visible) { outline: none; }
+.tg-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
+.tg-go { flex: none; font: inherit; font-size: 0.8rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--bad); background: var(--surface); color: var(--bad); cursor: pointer; }
+.tg-go:hover { background: var(--hover); }
+.tg-go[hidden] { display: none; }
