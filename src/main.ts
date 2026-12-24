@@ -867,17 +867,80 @@ function tideGraph(tc: NonNullable<Conditions['tideCurve']>, u: Units, nowLabel:
     const kind = p.v >= a && p.v > c ? 'High' : p.v <= a && p.v < c ? 'Low' : null;
     if (!kind) return [];
     const ty = kind === 'High' ? Math.max(y(p.v) - 8, 26) : y(p.v) + 15;
-    return [`<circle cx="${f(x(p.i))}" cy="${f(y(p.v))}" r="3" class="tg-x"/>
-      <text ${lbl(x(p.i))} y="${f(ty)}" class="tg-l">${kind} ${isoHourLabel(tc.times[p.i])} · ${ht(p.v)}</text>`];
-  }).join('');
+    return [{ dot: `<circle cx="${f(x(p.i))}" cy="${f(y(p.v))}" r="3" class="tg-x"/>`,
+      // Labels sit on a backing pill (sized in wireTide) so the grid or the time line never runs through the text.
+      text: `<g class="tg-lab"><rect class="tg-bg" rx="3"/><text ${lbl(x(p.i))} y="${f(ty)}" class="tg-l">${kind} ${isoHourLabel(tc.times[p.i])} · ${ht(p.v)}</text></g>` }];
+  });
   const ticks = tc.times.map((t, i) => (+t.slice(11, 13) % 6 === 0 ? i : -1)).filter((i) => i >= 0)
     .map((i) => `<line x1="${f(x(i))}" x2="${f(x(i))}" y1="${T - 12}" y2="${H - 16}" class="tg-g"/><text x="${f(x(i))}" y="${H - 4}" class="tg-t" text-anchor="middle">${+tc.times[i].slice(11, 13) === 0 ? tc.times[i].slice(5, 10).replace('-', '/') : isoHourLabel(tc.times[i])}</text>`).join('');
   const atV = tc.levels[tc.at];
-  const now = atV === null ? '' : `<line x1="${f(x(tc.at))}" x2="${f(x(tc.at))}" y1="16" y2="${H - 16}" class="tg-now"/><circle cx="${f(x(tc.at))}" cy="${f(y(atV))}" r="5" class="tg-dot"/>
-    <text ${lbl(x(tc.at))} y="12" class="tg-n">${esc(nowLabel)} ${ht(atV)}</text>`;
-  return `<svg class="tide" viewBox="0 0 ${W} ${H}" role="img" aria-label="Tide graph: modelled sea level over the next day">
+  // The red time line can be dragged (or moved with the arrow keys) to read the height at any time; wireTide does that.
+  const cur = `<g class="tg-cur"${atV === null ? ' visibility="hidden"' : ''}>
+    <line x1="${f(x(tc.at))}" x2="${f(x(tc.at))}" y1="16" y2="${H - 16}" class="tg-now"/>
+    <circle cx="${f(x(tc.at))}" cy="${f(atV === null ? T : y(atV))}" r="5" class="tg-dot"/>
+    <rect class="tg-hit" x="${f(x(tc.at) - 14)}" y="0" width="28" height="${H}"/>
+    <g class="tg-lab tg-nlab"><rect class="tg-bg" rx="3"/><text ${lbl(x(tc.at))} y="12" class="tg-n">${atV === null ? '' : `${esc(nowLabel)} ${ht(atV)}`}</text></g></g>`;
+  const data = `data-n="${n}" data-l="${L}" data-r="${R}" data-w="${W}" data-t="${T}" data-b="${B}" data-h="${H}" data-lo="${lo}" data-span="${span}" data-t0="${tc.times[0]}" data-at="${tc.at}" data-metric="${u.metric ? 1 : 0}" data-now="${esc(nowLabel)}"`;
+  return `<svg class="tide" viewBox="0 0 ${W} ${H}" ${data} tabindex="0" role="slider" aria-label="Tide graph: modelled sea level. Drag or use the arrow keys to read the height at another time." aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${tc.at}" aria-valuetext="${atV === null ? '' : `${esc(nowLabel)}: ${ht(atV)}`}">
     <defs><linearGradient id="tg-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" class="tg-s1"/><stop offset="1" class="tg-s2"/></linearGradient></defs>
-    ${ticks}<path d="${area}" fill="url(#tg-fill)"/><path d="${d}" class="tg-c"/>${marks}${now}</svg>`;
+    ${ticks}<path d="${area}" fill="url(#tg-fill)"/><path d="${d}" class="tg-c"/>${marks.map((m) => m.dot).join('')}${cur}${marks.map((m) => m.text).join('')}</svg>`;
+}
+
+/** Size each label's backing pill to its text. */
+function fitTideLabel(g: SVGGElement) {
+  const t = g.querySelector('text')!, r = g.querySelector('rect')!;
+  if (!t.textContent) { r.setAttribute('width', '0'); return; }
+  const b = t.getBBox();
+  r.setAttribute('x', String(b.x - 3)); r.setAttribute('y', String(b.y - 1));
+  r.setAttribute('width', String(b.width + 6)); r.setAttribute('height', String(b.height + 2));
+}
+
+/** Make the tide graph's time line draggable: drag, tap, or arrow keys (15 minutes a step; Home returns to the selected time). */
+function wireTide(svg: SVGSVGElement) {
+  svg.querySelectorAll<SVGGElement>('.tg-lab').forEach(fitTideLabel);
+  const ds = svg.dataset, n = +ds.n!, L = +ds.l!, R = +ds.r!, W = +ds.w!, T = +ds.t!, B = +ds.b!, H = +ds.h!, lo = +ds.lo!, span = +ds.span!, at = +ds.at!;
+  const metric = ds.metric === '1', t0 = Date.parse(`${ds.t0}:00Z`);   // local wall time, handled as UTC to avoid time zone shifts
+  const curve = svg.querySelector<SVGPathElement>('.tg-c')!, len = curve.getTotalLength();
+  const cur = svg.querySelector<SVGGElement>('.tg-cur')!, line = cur.querySelector('line')!, dot = cur.querySelector('circle')!, hit = cur.querySelector<SVGRectElement>('.tg-hit')!;
+  const lab = cur.querySelector<SVGGElement>('.tg-nlab')!, text = lab.querySelector('text')!;
+  const first = curve.getPointAtLength(0).x, last = curve.getPointAtLength(len).x;
+  const ht = (v: number) => (metric ? `${v >= 0 ? '+' : ''}${v.toFixed(1)} m` : `${v >= 0 ? '+' : ''}${(v * 3.281).toFixed(1)} ft`);
+  /** The curve's y at a given x (the curve runs left to right, so a binary search along its length finds it). */
+  const yAt = (px: number) => { let a = 0, b = len; for (let k = 0; k < 24; k++) { const m = (a + b) / 2; if (curve.getPointAtLength(m).x < px) a = m; else b = m; } return curve.getPointAtLength((a + b) / 2).y; };
+  const clock = (mins: number) => { const d = new Date(t0 + mins * 60000), h = d.getUTCHours(), m = d.getUTCMinutes(); return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h < 12 ? 'AM' : 'PM'}`; };
+  let pos = at * 60;   // minutes from the first point
+  const show = (mins: number) => {
+    const px0 = L + (mins / 60 / n) * (W - L - R);
+    const px = Math.min(Math.max(px0, first), last);
+    pos = ((px - L) / (W - L - R)) * n * 60;
+    const py = yAt(px), v = lo + (1 - (py - T) / (H - T - B)) * span;
+    const label = `${Math.round(pos) === at * 60 ? ds.now : clock(Math.round(pos))} ${ht(v)}`;
+    cur.removeAttribute('visibility');
+    line.setAttribute('x1', String(px)); line.setAttribute('x2', String(px));
+    dot.setAttribute('cx', String(px)); dot.setAttribute('cy', String(py));
+    hit.setAttribute('x', String(px - 14));
+    text.textContent = label;
+    text.setAttribute('x', String(px < 60 ? Math.max(px - 6, 2) : px > W - 60 ? Math.min(px + 6, W - 2) : px));
+    text.setAttribute('text-anchor', px < 60 ? 'start' : px > W - 60 ? 'end' : 'middle');
+    fitTideLabel(lab);
+    svg.classList.toggle('moved', Math.round(pos) !== at * 60);
+    svg.setAttribute('aria-valuenow', String(Math.round(pos / 60)));
+    svg.setAttribute('aria-valuetext', label.replace(' ', ': '));
+  };
+  const toMins = (e: PointerEvent) => { const r = svg.getBoundingClientRect(); const vx = ((e.clientX - r.left) / r.width) * W; return ((vx - L) / (W - L - R)) * n * 60; };
+  const snap = (m: number) => Math.round(m / 15) * 15;
+  svg.addEventListener('pointerdown', (e) => { if (e.button) return; svg.setPointerCapture(e.pointerId); svg.classList.add('dragging'); show(snap(toMins(e))); });
+  svg.addEventListener('pointermove', (e) => { if (svg.hasPointerCapture(e.pointerId)) show(snap(toMins(e))); });
+  const end = (e: PointerEvent) => { if (svg.hasPointerCapture(e.pointerId)) svg.releasePointerCapture(e.pointerId); svg.classList.remove('dragging'); };
+  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+  svg.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 60 : 15;
+    if (e.key === 'ArrowLeft') show(snap(pos) - step);
+    else if (e.key === 'ArrowRight') show(snap(pos) + step);
+    else if (e.key === 'Home' || e.key === 'Escape') show(at * 60);
+    else return;
+    e.preventDefault();
+  });
 }
 
 // ---------- rendering ----------
@@ -1653,7 +1716,8 @@ function renderDetail(r: Ranked, refreshing = false) {
       </div>
       ${!b.inland && c.tideCurve ? `
       <h3>Tide ${tide ? `· ${esc(tide)}` : ''} ${info('Modelled sea level from Open-Meteo, relative to mean sea level. It’s not a tide-station prediction, so timings can be off by an hour or so and heights are approximate.')}</h3>
-      ${tideGraph(c.tideCurve, u, isNow ? 'Now' : fmtTime(state.instant, tz, { hour: 'numeric' }))}` : ''}
+      ${tideGraph(c.tideCurve, u, isNow ? 'Now' : fmtTime(state.instant, tz, { hour: 'numeric' }))}
+      <p class="small tg-hint">Drag the red line to see the height at any time.</p>` : ''}
 
       ${tags.length ? `<h3>About this beach</h3><p class="chips">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</p>` : ''}
       <h3 id="fb-h">Visitor ratings ${info(`Star ratings and condition reports from signed-in visitors. Reports count for ${REPORT_DAYS} days; ratings are kept. Neither changes the score above.`)}</h3>
@@ -1675,6 +1739,8 @@ function renderDetail(r: Ranked, refreshing = false) {
   $<HTMLButtonElement>('.back').onclick = () => { state.selected = null; syncUrl(); renderResults(); drawRanked(); };
   wireSave(b);
   wireShare(b);
+  const tideSvg = document.querySelector<SVGSVGElement>('#panel svg.tide');
+  if (tideSvg) wireTide(tideSvg);
   loadFeedback(b);
   if (refreshing) {
     $('#panel').scrollTop = scroll;

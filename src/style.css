@@ -372,6 +372,13 @@ kbd { font: 500 0.72rem ui-monospace, monospace; color: var(--muted); background
 .tg-now { stroke: var(--bad); stroke-width: 1.5; }
 .tg-dot { fill: var(--bad); stroke: var(--surface); stroke-width: 2; }
 .tg-n { font-size: 10px; font-weight: 700; fill: var(--bad); }
+.tg-bg { fill: var(--surface); fill-opacity: 0.92; }
+.tg-lab text { stroke: none; }
+.tide { touch-action: pan-y; cursor: ew-resize; user-select: none; -webkit-user-select: none; }
+.tide:focus-visible { outline: 2px solid var(--sea); outline-offset: 2px; }
+.tg-hit { fill: transparent; }
+.tide.dragging .tg-now { stroke-width: 2; }
+.tide.moved .tg-now { stroke-dasharray: 4 3; }
 
 /* Card: score + name on top, icon chips across the full width below */
 div.card { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; row-gap: 6px; align-items: center; padding: 9px 11px; }
@@ -661,3 +668,5 @@ div.card .ic .ic-i { font-size: 0.9rem; }
 .mp-rep { display: flex; flex-wrap: wrap; gap: 4px; }
 .mp-bit { font-size: 0.75rem; padding: 2px 7px; border-radius: 999px; background: var(--note-bg); }
 .mp-old { font-size: 0.75rem; padding: 2px 7px; border-radius: 999px; color: var(--muted); border: 1px dashed var(--line); }
+.tg-hint { margin: 4px 2px 0; }
+.tide:focus:not(:focus-visible) { outline: none; }
