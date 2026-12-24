@@ -13,10 +13,11 @@ import {
   signInWithPopup, signOut, type User,
 } from 'firebase/auth';
 import {
-  average, collection, collectionGroup, connectFirestoreEmulator, count, deleteDoc, doc, getAggregateFromServer, getDoc, getDocs,
+  average, collection, collectionGroup, connectFirestoreEmulator, documentId, count, deleteDoc, doc, getAggregateFromServer, getDoc, getDocs,
   initializeFirestore, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, Timestamp, where, writeBatch,
 } from 'firebase/firestore';
 import type { BeachList } from './lists.ts';
+import type { Activity } from './rank.ts';
 
 const DEV = import.meta.env.DEV;
 
@@ -107,8 +108,10 @@ export async function refreshVerified(): Promise<boolean> {
 
 // ---------- ratings and condition reports ----------
 // Public: beaches/{beach}/reviews/{id} and beaches/{beach}/reports/{id}, with random ids so
-// anonymous posts can't be linked across beaches. Private: users/{uid}/{kind}/{beach} = { id },
-// which lets the rules allow one of each per person per beach, editable only by its author.
+// anonymous posts can't be linked across beaches. Private pointers say which posts are the user's,
+// editable only by their author: users/{uid}/reviews/{beach} (one rating per beach) and
+// users/{uid}/reports/{beach}~{day} (one report per beach per day). Reports from before days were
+// added have a pointer keyed by the beach alone; editing one moves it to a day key.
 
 export type Kind = 'reviews' | 'reports';
 const KINDS: Kind[] = ['reviews', 'reports'];
@@ -120,15 +123,28 @@ export interface Review { stars: number; name?: string; updated: number }
 export const SCALE_IDS = ['clean', 'amenities', 'water'] as const;
 export type ScaleId = typeof SCALE_IDS[number];
 // parking: estimated spots, 0 = none. daysAgo: when they were there, 0 (today) … 6.
-export interface ReportData { clean?: number; amenities?: number; water?: number; parking?: number; tags: string[]; daysAgo?: number }
+// act + actRate: optionally, what they did there and how good it was for that, 1–5 (stored as rate_<activity>).
+export interface ReportData { clean?: number; amenities?: number; water?: number; parking?: number; tags: string[]; daysAgo?: number; act?: Activity; actRate?: number }
 export const MAX_PARKING = 2000;
-export interface Report extends ReportData { name?: string; created: number; observed: number }   // observed: the day they were there
-const toReport = (x: Record<string, any>): Report => ({ clean: x.clean, amenities: x.amenities, water: x.water, parking: x.parking, tags: x.tags ?? [], name: x.name, created: ms(x.created), observed: ms(x.observed ?? x.created) });
+export const ACT_IDS: Activity[] = ['swim', 'snorkel', 'surf', 'relax'];
+const actField = (a: Activity) => `rate_${a}`;
+// observed: the day they were there. day: that day as YYYY-MM-DD (absent on older reports). key: the user's pointer (own posts only).
+export interface Report extends ReportData { name?: string; created: number; observed: number; day?: string; key?: string }
+const toReport = (x: Record<string, any>): Report => {
+  const act = ACT_IDS.find((a) => typeof x[actField(a)] === 'number');
+  return { clean: x.clean, amenities: x.amenities, water: x.water, parking: x.parking, tags: x.tags ?? [], name: x.name, created: ms(x.created), observed: ms(x.observed ?? x.created),
+    day: x.day, ...(act ? { act, actRate: x[actField(act)] } : {}) };
+};
+/** A local calendar day as YYYY-MM-DD. */
+export const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const daysAgoDate = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
+const beachOf = (key: string) => key.split('~')[0];
 export interface Feedback {
   avg: number | null; count: number; dist: number[];   // dist[0] = 1-star count
   reviews: Review[];
   reports: Report[];                                    // last REPORT_DAYS days
-  overall: Partial<Record<ScaleId | 'parking', { avg: number; n: number }>>;   // every report on record (one per person)
+  total: number;                                        // reports on record
+  overall: Partial<Record<ScaleId | 'parking' | Activity, { avg: number; n: number }>>;   // every report on record
 }
 
 const ms = (t: unknown) => (t instanceof Timestamp ? t.toMillis() : Date.now());
@@ -137,14 +153,17 @@ export async function getFeedback(beach: string): Promise<Feedback> {
   const reviews = collection(db, 'beaches', beach, 'reviews');
   const reports = collection(db, 'beaches', beach, 'reports');
   const since = Timestamp.fromMillis(Date.now() - REPORT_DAYS * 86400_000);
-  const [dist, recent, rep, overall] = await Promise.all([
+  const [dist, recent, rep, overall, reportCount] = await Promise.all([
     Promise.all([1, 2, 3, 4, 5].map((n) => getAggregateFromServer(query(reviews, where('stars', '==', n)), { n: count() }).then((a) => a.data().n))),
     getDocs(query(reviews, orderBy('updated', 'desc'), limit(5))),
     // A report's day is never after it was posted, so everything seen in the window was also posted in it.
     // Querying by `created` keeps reports from before `observed` existed (they count as the day posted).
     getDocs(query(reports, where('created', '>=', since), orderBy('created', 'desc'), limit(50))),
-    Promise.all([...SCALE_IDS, 'parking' as const].map((id) => getAggregateFromServer(query(reports, where(id, '>=', id === 'parking' ? 0 : 1)), { n: count(), avg: average(id) })
-      .then((a) => [id, a.data()] as const))),
+    Promise.all([...SCALE_IDS, 'parking' as const, ...ACT_IDS].map((id) => {
+      const field = (ACT_IDS as string[]).includes(id) ? actField(id as Activity) : id;
+      return getAggregateFromServer(query(reports, where(field, '>=', id === 'parking' ? 0 : 1)), { n: count(), avg: average(field) }).then((a) => [id, a.data()] as const);
+    })),
+    getAggregateFromServer(reports, { n: count() }).then((a) => a.data().n),
   ]);
   const total = dist.reduce((a, c) => a + c, 0);
   return {
@@ -153,24 +172,31 @@ export async function getFeedback(beach: string): Promise<Feedback> {
     dist,
     reviews: recent.docs.map((d) => ({ stars: d.data().stars, name: d.data().name, updated: ms(d.data().updated) })),
     reports: rep.docs.map((d) => toReport(d.data())).filter((r) => r.observed >= since.toMillis()).sort((a, b) => b.observed - a.observed),
+    total: reportCount,
     overall: Object.fromEntries(overall.filter(([, a]) => a.n && a.avg !== null).map(([id, a]) => [id, { avg: a.avg!, n: a.n }])),
   };
 }
 
-/** The signed-in user's own rating and report for a beach. */
-export async function getMine(beach: string): Promise<{ review?: Review; report?: Report }> {
+/** The signed-in user's own rating and reports (newest day first) for a beach. */
+export interface Mine { review?: Review; reports: Report[] }
+export async function getMine(beach: string): Promise<Mine> {
   const u = auth.currentUser;
-  if (!u) return {};
-  const out: { review?: Review; report?: Report } = {};
-  for (const kind of KINDS) {
-    const m = await getDoc(doc(db, 'users', u.uid, kind, beach));
-    if (!m.exists()) continue;
-    const d = await getDoc(doc(db, 'beaches', beach, kind, m.data().id));
-    if (!d.exists()) continue;
-    const x = d.data();
-    if (kind === 'reviews') out.review = { stars: x.stars, name: x.name, updated: ms(x.updated) };
-    else out.report = toReport(x);
+  if (!u) return { reports: [] };
+  const mine = collection(db, 'users', u.uid, 'reports');
+  const [rv, legacy, days] = await Promise.all([
+    getDoc(doc(db, 'users', u.uid, 'reviews', beach)),
+    getDoc(doc(mine, beach)),
+    getDocs(query(mine, where(documentId(), '>', `${beach}~`), where(documentId(), '<', `${beach}~\uf8ff`))),
+  ]);
+  const out: Mine = { reports: [] };
+  if (rv.exists()) {
+    const d = await getDoc(doc(db, 'beaches', beach, 'reviews', rv.data().id));
+    if (d.exists()) out.review = { stars: d.data().stars, name: d.data().name, updated: ms(d.data().updated) };
   }
+  const ptrs = [...(legacy.exists() ? [legacy] : []), ...days.docs];
+  const posts = await Promise.all(ptrs.map((p) => getDoc(doc(db, 'beaches', beach, 'reports', p.data()!.id))
+    .then((d): Report | null => (d.exists() ? { ...toReport(d.data()), key: p.id } : null))));
+  out.reports = posts.filter((r): r is Report => r !== null).sort((a, b) => b.observed - a.observed);
   return out;
 }
 
@@ -198,8 +224,8 @@ export async function getSiteStats(): Promise<SiteStats> {
   };
 }
 
-/** Every rating and report this user has posted, newest first, one entry per beach. */
-export interface MyPost { beach: string; review?: Review; report?: Report; when: number }
+/** Every rating and report this user has posted, newest first, one entry per beach (reports newest day first). */
+export interface MyPost { beach: string; review?: Review; reports: Report[]; when: number }
 export async function getMyPosts(): Promise<MyPost[]> {
   const u = auth.currentUser;
   if (!u) return [];
@@ -207,20 +233,23 @@ export async function getMyPosts(): Promise<MyPost[]> {
   await Promise.all(KINDS.map(async (kind) => {
     const ptrs = await getDocs(collection(db, 'users', u.uid, kind));
     await Promise.all(ptrs.docs.map(async (p) => {
-      const d = await getDoc(doc(db, 'beaches', p.id, kind, p.data().id));
+      const beach = beachOf(p.id);
+      const d = await getDoc(doc(db, 'beaches', beach, kind, p.data().id));
       if (!d.exists()) return;
-      const x = d.data(), e = byBeach.get(p.id) ?? { beach: p.id, when: 0 };
+      const x = d.data(), e = byBeach.get(beach) ?? { beach, reports: [], when: 0 };
       if (kind === 'reviews') { e.review = { stars: x.stars, name: x.name, updated: ms(x.updated) }; e.when = Math.max(e.when, e.review.updated); }
-      else { e.report = toReport(x); e.when = Math.max(e.when, e.report.created); }
-      byBeach.set(p.id, e);
+      else { const r = { ...toReport(x), key: p.id }; e.reports.push(r); e.when = Math.max(e.when, r.created); }
+      byBeach.set(beach, e);
     }));
   }));
+  for (const e of byBeach.values()) e.reports.sort((a, b) => b.observed - a.observed);
   return [...byBeach.values()].sort((a, b) => b.when - a.when);
 }
 
-async function putFeedback(kind: Kind, beach: string, data: Record<string, unknown>) {
+/** Create or update the user's post under pointer `key`; `replace` is an older post (and its pointer) removed in the same write. */
+async function putFeedback(kind: Kind, beach: string, key: string, data: Record<string, unknown>, replace?: string) {
   const u = auth.currentUser!;
-  const mapRef = doc(db, 'users', u.uid, kind, beach);
+  const mapRef = doc(db, 'users', u.uid, kind, key);
   const m = await getDoc(mapRef);
   const b = writeBatch(db);
   if (m.exists()) {
@@ -230,17 +259,25 @@ async function putFeedback(kind: Kind, beach: string, data: Record<string, unkno
     b.set(ref, data);
     b.set(mapRef, { id: ref.id });
   }
+  if (replace && replace !== key) {
+    const old = await getDoc(doc(db, 'users', u.uid, kind, replace));
+    if (old.exists()) { b.delete(doc(db, 'beaches', beach, kind, old.data().id)); b.delete(old.ref); }
+  }
   await b.commit();
 }
 
 export const saveReview = (beach: string, stars: number, name?: string) =>
-  putFeedback('reviews', beach, { stars, ...(name ? { name } : {}), updated: serverTimestamp() });
-export const saveReport = (beach: string, r: ReportData, name?: string) =>
-  putFeedback('reports', beach, {
+  putFeedback('reviews', beach, beach, { stars, ...(name ? { name } : {}), updated: serverTimestamp() });
+/** One report per day: saving for a day that already has one updates it. `replace`: an older-format report for that day to move over. */
+export function saveReport(beach: string, r: ReportData, name?: string, replace?: string) {
+  const day = dayKey(daysAgoDate(r.daysAgo ?? 0));
+  return putFeedback('reports', beach, `${beach}~${day}`, {
     ...Object.fromEntries(SCALE_IDS.filter((id) => r[id]).map((id) => [id, r[id]])), ...(r.tags.length ? { tags: r.tags } : {}),
     ...(r.parking !== undefined ? { parking: r.parking } : {}),
-    ...(name ? { name } : {}), created: serverTimestamp(), observed: observedAt(r.daysAgo ?? 0),
-  });
+    ...(r.act && r.actRate ? { [actField(r.act)]: r.actRate } : {}),
+    ...(name ? { name } : {}), created: serverTimestamp(), observed: observedAt(r.daysAgo ?? 0), day,
+  }, replace);
+}
 
 /** Today is the server's time (so a wrong device clock can't date it in the future); earlier days are noon that day. */
 function observedAt(daysAgo: number) {
@@ -251,9 +288,11 @@ function observedAt(daysAgo: number) {
   return Timestamp.fromDate(d);
 }
 
-export async function removeFeedback(kind: Kind, beach: string) {
+/** Remove one of the user's posts: their rating (key = beach) or one report (key = its pointer). */
+export async function removeFeedback(kind: Kind, key: string) {
   const u = auth.currentUser!;
-  const mapRef = doc(db, 'users', u.uid, kind, beach);
+  const beach = beachOf(key);
+  const mapRef = doc(db, 'users', u.uid, kind, key);
   const m = await getDoc(mapRef);
   if (!m.exists()) return;
   const b = writeBatch(db);

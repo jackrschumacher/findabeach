@@ -4,9 +4,9 @@ import './style.css';
 
 import type { Beach, BeachFile } from './types.ts';
 import { aboutHtml, visitorStatsHtml } from './about.ts';
-import { account, beachFeedback, cachedFeedback, checkVerified, myFeedback, myPosts, postFeedback, siteStats, removeMine, type Feedback, type Report, type Review } from './account.ts';
+import { account, beachFeedback, cachedFeedback, checkVerified, myFeedback, myPosts, postFeedback, siteStats, removeMine, type Feedback, type Mine, type Report } from './account.ts';
 import { deleteAccount, onAccountChange, onListsSynced, resendVerification, resetPassword, signInEmail, signInGoogle, signOut, signUpEmail } from './account.ts';
-import { allSaved, createList, deleteList, getList, getLists, renameList, savedIds, setInList, type ListBeach } from './lists.ts';
+import { allSaved, createList, deleteList, getList, getLists, renameList, savedIds, setInList, type BeachList, type ListBeach } from './lists.ts';
 import { AREAS, JUMPS, areaName, findIsland, islandName } from './regions.ts';
 import { loadAlerts, loadConditions, nwsForecastUrl, thisHour, type Alert, type Conditions } from './conditions.ts';
 import { ACTIVITIES, type Reason, compass, fmtKm, fmtTemp, fmtWave, fmtWind, haversineKm, rankBeach, type Activity, type Ranked, type Units } from './rank.ts';
@@ -91,6 +91,7 @@ const state = {
   selected: null as string | null,
   list: null as string | null,        // id of the list being ranked, instead of the nearest beaches
   showLists: false,                   // the panel shows the profile page (lists, and your ratings & reports)
+  shared: null as BeachList | null,   // a list opened from someone's share link (state.list = SHARED); not saved
   profileTab: 'lists' as 'lists' | 'posts',
   loading: false,
   error: '',
@@ -379,6 +380,7 @@ function scrollPanelTo(sel: '.settings' | '#results') {
 
 function setOrigin(o: Origin, opts: { tz?: string; selectId?: string } = {}) {
   state.list = null;
+  state.shared = null;
   state.showLists = false;
   state.error = '';
   state.origin = o;
@@ -400,6 +402,7 @@ function syncUrl() {
     q.set('lon', state.origin.lon.toFixed(4));
     if (state.origin.label !== 'you') q.set('from', state.origin.label);
   }
+  if (state.shared) { q.set('list', state.shared.name); q.set('beaches', state.shared.beaches.map((x) => x.id).join(',')); }
   if (state.selected) q.set('b', state.selected);
   q.set('a', state.activity);
   history.replaceState(null, '', `?${q}${location.hash}`);
@@ -418,7 +421,7 @@ function markDetailUpdating() {
 /** What to rank: a list's beaches (distance 0, no penalty), or the nearest beaches plus saved beaches in the region. */
 function candidates(o: Origin): { b: Beach; d: number }[] {
   if (state.list) {
-    const l = getList(state.list);
+    const l = currentList();
     return (l?.beaches ?? []).map(resolve).filter((b): b is Beach => !!b).map((b) => ({ b, d: 0 }));
   }
   const nearest = nearestBeaches(o);
@@ -759,10 +762,14 @@ function savedNear(lat: number, lon: number): Beach[] {
 }
 
 let prevOrigin: Origin | null = null;
+const SHARED = 'shared';
+/** The list being ranked: one of yours, or one opened from a share link. */
+const currentList = () => (state.list === SHARED ? state.shared : state.list ? getList(state.list) : undefined) ?? undefined;
 /** Rank a list's beaches, wherever they are. */
-function openList(id: string) {
-  const l = getList(id);
+function openList(id: string, shared?: BeachList) {
+  const l = shared ?? getList(id);
   if (!l) return;
+  state.shared = shared ?? null;
   const beaches = l.beaches.map(resolve).filter((b): b is Beach => !!b);
   state.showLists = false;
   if (!beaches.length) { state.error = `“${l.name}” has no beaches yet. Open a beach and use Save to add it.`; return renderResults(); }
@@ -780,6 +787,7 @@ function openList(id: string) {
 }
 function closeList() {
   state.list = null;
+  state.shared = null;
   state.selected = null;
   if (prevOrigin) setOrigin(prevOrigin);
   else { state.origin = null; state.ranked = []; drawRanked(); syncUrl(); renderResults(); }
@@ -1009,7 +1017,8 @@ function renderResults(loadingText?: string) {
   const act = ACTIVITIES.find((a) => a.id === state.activity)!;
   el.innerHTML = `${err}
     ${state.list
-      ? `<div class="listbar"><span>📋 <strong>${esc(state.origin.label)}</strong> · ${state.ranked.length} beach${state.ranked.length === 1 ? '' : 'es'}</span><button class="btn ghost close-list">Close list</button></div>
+      ? `<div class="listbar${state.shared ? ' shared' : ''}"><span class="lb-name">${state.shared ? '🔗 Shared list: ' : '📋 '}<strong>${esc(state.origin.label)}</strong> · ${state.ranked.length} beach${state.ranked.length === 1 ? '' : 'es'}</span>
+          <span class="lb-actions">${state.shared ? '<button class="btn primary save-shared" type="button">☆ Save a copy</button>' : shareBtn('Share a link to this list', 'share-list')}<button class="btn ghost close-list">Close</button></span></div>
          <h2>Best for ${act.label.toLowerCase()} in this list ${info(rankInfo())}</h2>`
       : `<h2>Best for ${act.label.toLowerCase()} near ${esc(state.origin.label)} ${info(rankInfo())}</h2>`}
     ${top.length ? `<ol class="list">${top.map((r, i) => card(r, i + 1)).join('')}</ol>` : '<p class="empty">No nearby beach looks good for this right now.</p>'}
@@ -1017,6 +1026,9 @@ function renderResults(loadingText?: string) {
     `;
   el.querySelectorAll<HTMLElement>('.card').forEach((c) => (c.onclick = () => select(c.dataset.id!)));
   el.querySelector<HTMLButtonElement>('.close-list')?.addEventListener('click', closeList);
+  el.querySelector<HTMLButtonElement>('.save-shared')?.addEventListener('click', saveSharedCopy);
+  const sl = el.querySelector<HTMLButtonElement>('.share-list');
+  if (sl) sl.onclick = () => { const l = currentList(); if (l) shareList(sl, l); };
 }
 
 function rankInfo() {
@@ -1025,29 +1037,53 @@ function rankInfo() {
 }
 
 // ---------- share ----------
+const SHARE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M7.5 8 12 3.5 16.5 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 11H6.5A1.5 1.5 0 0 0 5 12.5v7A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5H16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+/** A Share button. Both labels always take up space (one is hidden), so it never changes size when it says Copied. */
+const shareBtn = (label: string, cls = '', text = 'Share') => `<button class="btn share ${cls}" type="button" title="${esc(label)}" aria-label="${esc(label)}">
+  ${SHARE_SVG}<span class="slabel"><span class="s-idle">${text}</span><span class="s-done" aria-hidden="true">Copied</span></span></button>`;
+/** Phones get the system share sheet; elsewhere the link is copied and the button says Copied for 2 seconds. */
+async function shareLink(btn: HTMLButtonElement, url: string, title: string, text: string) {
+  if (navigator.share && phone.matches) {
+    try { await navigator.share({ title, text, url }); } catch { /* cancelled */ }
+    return;
+  }
+  try { await navigator.clipboard.writeText(url); } catch { window.prompt('Copy this link:', url); return; }
+  const label = btn.getAttribute('aria-label')!;
+  btn.classList.add('done'); btn.setAttribute('aria-label', 'Link copied');
+  setTimeout(() => { btn.classList.remove('done'); btn.setAttribute('aria-label', label); }, 2000);
+}
 /** A short link that opens this beach, ranked for the current activity. */
 const beachLink = (b: Beach) => `${location.origin}/?${new URLSearchParams({ b: b.id, a: state.activity })}`;
 function wireShare(b: Beach) {
-  const btn = document.querySelector<HTMLButtonElement>('.btn.share')!;
-  btn.onclick = async () => {
-    const url = beachLink(b);
-    const activity = ACTIVITIES.find((a) => a.id === state.activity)!;
-    // Phones get the system share sheet; elsewhere the link is copied.
-    if (navigator.share && phone.matches) {
-      try { await navigator.share({ title: `${b.name} · Find a Beach`, text: `${b.name}: ${activity.label.toLowerCase()} conditions`, url }); } catch { /* cancelled */ }
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(url);
-    } catch {
-      window.prompt('Copy this link:', url);
-      return;
-    }
-    // Both labels always take up space (one is hidden), so the button never changes size.
-    btn.classList.add('done');
-    btn.setAttribute('aria-label', 'Link copied');
-    setTimeout(() => { btn.classList.remove('done'); btn.setAttribute('aria-label', 'Share a link to this beach'); }, 2000);
-  };
+  const btn = document.querySelector<HTMLButtonElement>('.detail .btn.share')!;
+  const activity = ACTIVITIES.find((a) => a.id === state.activity)!;
+  btn.onclick = () => shareLink(btn, beachLink(b), `${b.name} · Find a Beach`, `${b.name}: ${activity.label.toLowerCase()} conditions`);
+}
+/** A link that carries the whole list (its name and beach ids), so anyone can open it; nothing is stored. */
+const listLink = (l: BeachList) => `${location.origin}/?${new URLSearchParams({ list: l.name, beaches: l.beaches.map((x) => x.id).join(','), a: state.activity })}`;
+const shareList = (btn: HTMLButtonElement, l: BeachList) =>
+  shareLink(btn, listLink(l), `${l.name} · Find a Beach`, `${l.name}: ${l.beaches.length} beach${l.beaches.length === 1 ? '' : 'es'} on Find a Beach`);
+/** The list a share link describes, or null. Beaches no longer in the data are dropped (and counted). */
+function listFromLink(q: URLSearchParams): { list: BeachList; missing: number } | null {
+  const name = q.get('list')?.trim().slice(0, 60), ids = (q.get('beaches') ?? '').split(',').filter(Boolean).slice(0, 300);
+  if (!name || !ids.length) return null;
+  const found = [...new Set(ids)].map((id) => state.beaches.find((b) => b.id === id)).filter((b): b is Beach => !!b);
+  return { list: { id: SHARED, name, beaches: found.map(toListBeach) }, missing: new Set(ids).size - found.length };
+}
+/** Save someone's shared list as your own (renamed if you already have one with that name), then show it. */
+function saveSharedCopy() {
+  const l = state.shared!;
+  const names = new Set(getLists().map((x) => x.name.toLowerCase()));
+  let name = l.name;
+  for (let k = 2; names.has(name.toLowerCase()); k++) name = `${l.name} (${k})`;
+  const mine = createList(name);
+  for (const x of l.beaches) setInList(mine.id, x, true);
+  state.shared = null;
+  state.list = mine.id;
+  state.origin = { ...state.origin!, label: name };
+  state.notice = `Saved to your lists as “${name}”.`;
+  syncUrl();
+  renderResults();
 }
 
 function wireSave(b: Beach) {
@@ -1129,6 +1165,7 @@ function renderListsView(el: HTMLElement, err: string) {
       <li class="list-row" data-id="${l.id}">
         <button class="list-open"><span class="body"><span class="name">📋 ${esc(l.name)}</span>
           <span class="meta">${l.beaches.length ? `${l.beaches.length} beach${l.beaches.length === 1 ? '' : 'es'}: ${esc(l.beaches.slice(0, 3).map((x) => x.name).join(', '))}${l.beaches.length > 3 ? '…' : ''}` : 'Empty'}</span></span></button>
+        ${l.beaches.length ? shareBtn(`Share a link to ${l.name}`, 'icon-share list-share', '') : '<span></span>'}
         <button class="icon-btn list-rename" title="Rename ${esc(l.name)}" aria-label="Rename ${esc(l.name)}">✎</button>
         <button class="icon-btn list-del" title="Delete ${esc(l.name)}" aria-label="Delete ${esc(l.name)}">✕</button>
         ${l.beaches.length ? `<details class="list-beaches"><summary>Edit beaches</summary><ul>${l.beaches.map((x) => `
@@ -1156,6 +1193,8 @@ function renderListsView(el: HTMLElement, err: string) {
   el.querySelectorAll<HTMLElement>('.list-row').forEach((row) => {
     const id = row.dataset.id!;
     row.querySelector<HTMLButtonElement>('.list-open')!.onclick = () => openList(id);
+    const sh = row.querySelector<HTMLButtonElement>('.list-share');
+    if (sh) sh.onclick = () => shareList(sh, getList(id)!);
     row.querySelector<HTMLButtonElement>('.list-rename')!.onclick = () => {
       const name = row.querySelector('.name')!;
       name.innerHTML = `<input class="rename" value="${esc(getList(id)!.name)}" maxlength="60" aria-label="List name"/>`;
@@ -1222,8 +1261,8 @@ async function loadMyPosts(el: HTMLElement) {
   let posts: Awaited<ReturnType<typeof myPosts>>;
   try { posts = await myPosts(); } catch { if (box.isConnected) box.innerHTML = '<p class="small">Couldn’t load your ratings and reports.</p>'; return; }
   if (!box.isConnected) return;
-  const ratings = posts.filter((p) => p.review).length, reports = posts.filter((p) => p.report).length;
-  const live = posts.filter((p) => reportIsCurrent(p.report)).length;
+  const ratings = posts.filter((p) => p.review).length, reports = posts.reduce((t, p) => t + p.reports.length, 0);
+  const live = posts.reduce((t, p) => t + p.reports.filter((r) => reportIsCurrent(r)).length, 0);
   const put = (id: string, v: string) => { const n = el.querySelector(`#${id}`); if (n) n.textContent = v; };
   put('ps-r', String(ratings)); put('ps-p', String(reports)); put('pt-n', String(ratings + reports));
   el.querySelector('#ps-r + span')!.textContent = ratings === 1 ? 'rating' : 'ratings';
@@ -1233,8 +1272,9 @@ async function loadMyPosts(el: HTMLElement) {
   box.innerHTML = `<p class="small mp-sum">${plural(ratings, 'rating')} and ${plural(reports, 'report')} on ${plural(posts.length, 'beach')}${reports ? ` · ${live} report${live === 1 ? '' : 's'} still shown this week` : ''}. Tap one to open the beach and edit it.</p>
     <ul class="mp-list">${posts.map((p) => {
     const b = state.beaches.find((x) => x.id === p.beach);
-    const r = p.report, live = reportIsCurrent(r);
+    const r = p.reports[0], live = reportIsCurrent(r), more = p.reports.length - 1;
     const bits = r ? [
+      ...(r.act && r.actRate ? [`<span class="mp-bit">${actOf(r.act).icon} ${actOf(r.act).label}: <b>${ACT_WORDS[r.actRate]}</b></span>`] : []),
       ...SCALES.filter((sc) => r[sc.id]).map((sc) => `<span class="mp-bit mp-${sc.id}" title="${sc.label}">${sc.label}: <b>${sc.words[r[sc.id]!]}</b></span>`),
       ...(r.parking !== undefined ? [`<span class="mp-bit">🅿️ <b>${r.parking ? fmtSpots(r.parking) : 'No parking'}</b></span>`] : []),
       ...r.tags.filter(tagOf).map((t) => `<span class="mp-bit">${tagOf(t)!.icon} ${esc(tagOf(t)!.label)}</span>`),
@@ -1243,7 +1283,7 @@ async function loadMyPosts(el: HTMLElement) {
     return `<li><button type="button" class="mp-item" data-beach="${esc(p.beach)}"${b ? '' : ' disabled'}>
       <span class="mp-top"><span class="mp-name">${esc(b?.name ?? 'Beach no longer listed')}</span>${p.review ? `<span class="mp-stars" aria-label="${p.review.stars} of 5 stars">${starRow(p.review.stars)}</span>` : ''}</span>
       ${r ? `<span class="mp-rep">${live ? '' : `<span class="mp-old">Report no longer shown</span>`}${bits.join('')}</span>` : ''}
-      <span class="small">${b ? esc(place(b)) + ' · ' : ''}${ago(p.when)} · ${who}${r ? ` · report for ${dayLabel(daysBefore(r.observed))}` : ''}</span>
+      <span class="small">${b ? esc(place(b)) + ' · ' : ''}${ago(p.when)} · ${who}${r ? ` · latest report for ${dayLabel(daysBefore(r.observed))}${more ? ` · ${more} earlier report${more === 1 ? '' : 's'}` : ''}` : ''}</span>
     </button></li>`; }).join('')}</ul>`;
   box.querySelectorAll<HTMLButtonElement>('.mp-item').forEach((btn) => btn.onclick = () => { state.showLists = false; select(btn.dataset.beach!); });
 }
@@ -1354,6 +1394,11 @@ const SCALES = [
   { id: 'water', label: 'Water', words: ['Not rated', 'Glassy', 'Calm', 'Moderate', 'Choppy', 'Rough'] },
 ] as const;
 type ScaleId = typeof SCALES[number]['id'];
+/** "How was it for snorkeling?": the optional activity rating on a report. */
+const ACT_WORDS = ['Not rated', 'Poor', 'Fair', 'Good', 'Great', 'Excellent'];
+const actOf = (id: string) => ACTIVITIES.find((a) => a.id === id)!;
+/** Activities in display order: the one being ranked first. */
+const actOrder = () => [state.activity, ...ACTIVITIES.map((a) => a.id).filter((a) => a !== state.activity)];
 
 const MAX_PARKING = 2000;
 /** "about 40 spots", rounded more coarsely as the estimate grows. */
@@ -1371,14 +1416,16 @@ function parkingRow(v: number, n: number) {
 }
 
 /** A read-only 5-segment meter for an average; `num` adds the value itself. */
-function meter(id: ScaleId, v: number, n: number, num = false) {
-  const sc = SCALES.find((x) => x.id === id)!, r = Math.round(v);
+function meterRow(label: string, words: readonly string[], cls: string, v: number, n: number, num = false) {
+  const r = Math.round(v), plain = label.replace(/<[^>]+>/g, '').trim();
   return `<div class="meter-row">
-    <span class="tg-label">${sc.label}</span>
-    <span class="seg5 s-${id}" role="img" aria-label="${sc.label}: ${sc.words[r]} (${v.toFixed(1)} of 5, ${n} report${n === 1 ? '' : 's'})">${[1, 2, 3, 4, 5].map((i) => `<i class="l${i}${i <= r ? ' on' : ''}"></i>`).join('')}</span>
-    <span class="scale-word">${sc.words[r]}${num ? ` <span class="small">${v.toFixed(1)}</span>` : ''}</span>
+    <span class="tg-label">${label}</span>
+    <span class="seg5 ${cls}" role="img" aria-label="${plain}: ${words[r]} (${v.toFixed(1)} of 5, ${n} report${n === 1 ? '' : 's'})">${[1, 2, 3, 4, 5].map((i) => `<i class="l${i}${i <= r ? ' on' : ''}"></i>`).join('')}</span>
+    <span class="scale-word">${words[r]}${num ? ` <span class="small">${v.toFixed(1)}</span>` : ''}</span>
   </div>`;
 }
+const meter = (id: ScaleId, v: number, n: number, num = false) => { const sc = SCALES.find((x) => x.id === id)!; return meterRow(sc.label, sc.words, `s-${id}`, v, n, num); };
+const actMeter = (a: Activity, v: number, n: number, num = false) => meterRow(`<span aria-hidden="true">${actOf(a).icon}</span> ${actOf(a).label}`, ACT_WORDS, 's-act', v, n, num);
 const tagOf = (id: string) => REPORT_TAGS.find((t) => t.id === id);
 
 const starRow = (v: number) => `<span class="stars" style="--v:${v}" role="img" aria-label="${v % 1 ? v.toFixed(1) : v} out of 5 stars">★★★★★</span>`;
@@ -1392,11 +1439,10 @@ function ago(t: number) {
 }
 
 let feedbackSeq = 0;
-type Mine = { review?: Review; report?: Report };
 async function loadFeedback(b: Beach, opts: { fresh?: boolean; msg?: string } = {}) {
   const seq = ++feedbackSeq;
   const cached = !opts.fresh && cachedFeedback(b.id);
-  if (cached && account().status === 'out') return renderFeedback(b, cached, {}, opts.msg);
+  if (cached && account().status === 'out') return renderFeedback(b, cached, { reports: [] }, opts.msg);
   const [fb, mine] = await Promise.all([beachFeedback(b.id, opts.fresh), myFeedback(b.id)]);
   if (seq !== feedbackSeq) return;   // a newer load (other beach, sign-in, new post) took over
   renderFeedback(b, fb, mine, opts.msg);
@@ -1435,11 +1481,13 @@ function renderFeedback(b: Beach, fb: Feedback | string, mine: Mine, msg = '') {
   const reportTags = [...tally].filter(([t]) => tagOf(t)).sort((a, c) => c[1] - a[1]);
   const avgOf = (id: ScaleId) => { const v = fb.reports.map((r) => r[id]).filter((x): x is number => !!x); return v.length ? { v: v.reduce((a, c) => a + c, 0) / v.length, n: v.length } : null; };
   const parkWeek = fb.reports.map((r) => r.parking).filter((x): x is number => x !== undefined);
-  const meters = SCALES.map((sc) => { const a = avgOf(sc.id); return a ? meter(sc.id, a.v, a.n) : ''; }).join('')
+  const actWeek = (a: Activity) => { const v = fb.reports.filter((r) => r.act === a && r.actRate).map((r) => r.actRate!); return v.length ? { v: v.reduce((x, c) => x + c, 0) / v.length, n: v.length } : null; };
+  const meters = actOrder().map((a) => { const x = actWeek(a); return x ? actMeter(a, x.v, x.n) : ''; }).join('')
+    + SCALES.map((sc) => { const a = avgOf(sc.id); return a ? meter(sc.id, a.v, a.n) : ''; }).join('')
     + (parkWeek.length ? parkingRow(parkWeek.reduce((a, c) => a + c, 0) / parkWeek.length, parkWeek.length) : '');
-  const overall = SCALES.map((sc) => { const a = fb.overall[sc.id]; return a ? meter(sc.id, a.avg, a.n, true) : ''; }).join('')
+  const overall = actOrder().map((a) => { const x = fb.overall[a]; return x ? actMeter(a, x.avg, x.n, true) : ''; }).join('')
+    + SCALES.map((sc) => { const a = fb.overall[sc.id]; return a ? meter(sc.id, a.avg, a.n, true) : ''; }).join('')
     + (fb.overall.parking ? parkingRow(fb.overall.parking.avg, fb.overall.parking.n) : '');
-  const overallN = Math.max(0, ...Object.values(fb.overall).map((a) => a!.n));
   const most = Math.max(1, ...fb.dist);
 
   el.innerHTML = `
@@ -1458,7 +1506,7 @@ function renderFeedback(b: Beach, fb: Feedback | string, mine: Mine, msg = '') {
         <div class="fb-empty">${starRow(0)}<span class="small">No ratings yet. Be the first to rate it.</span></div>`}
       ${overall ? `
       <div class="fb-week fb-overall">
-        <p class="fb-sub">Overall <span class="small">all-time averages · ${overallN} report${overallN === 1 ? '' : 's'} ${info('Averages over every condition report for this beach, not just this week. Each person counts once: their latest report.')}</span></p>
+        <p class="fb-sub">Overall <span class="small">all-time averages · ${fb.total} report${fb.total === 1 ? '' : 's'} ${info('Averages over every condition report for this beach, not just this week. People can report once per day they visit. Activity rows show how visitors rated it for what they did there.')}</span></p>
         ${overall}
       </div>` : ''}
       <div class="fb-week">
@@ -1472,20 +1520,23 @@ function renderFeedback(b: Beach, fb: Feedback | string, mine: Mine, msg = '') {
     </div>
     <button type="button" class="btn fb-rate">${mine.review
       ? `<span>Edit your rating</span> ${starRow(mine.review.stars)}`
-      : `<span class="fb-rate-star" aria-hidden="true">★</span> <span>${mine.report ? 'Rate this beach or update your report' : 'Rate this beach or report conditions'}</span>`}</button>
+      : `<span class="fb-rate-star" aria-hidden="true">★</span> <span>${mine.reports.some((r) => reportIsCurrent(r)) ? 'Rate this beach or update a report' : 'Rate this beach or report conditions'}</span>`}</button>
     <p class="fb-msg small ok" role="status">${esc(msg)}</p>`;
   el.querySelector<HTMLButtonElement>('.fb-rate')!.onclick = () => openRate(b, mine);
 }
 
 // ---------- the Rate dialog ----------
 const rateDlg = $<HTMLDialogElement>('#rate');
-let rating: { b: Beach; mine: Mine } | null = null;
+// day: which day's report is being edited (0 = today … 6); draft keeps the stars and name when switching days.
+let rating: { b: Beach; mine: Mine; day?: number; draft?: { stars: number; as?: string; name: string } } | null = null;
+/** The user's report for a day (0 = today … 6), if they posted one. */
+const reportForDay = (mine: Mine, k: number) => mine.reports.find((r) => reportIsCurrent(r) && daysBefore(r.observed) === k);
 const STAR_WORDS = ['Tap a star to rate', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
 rateDlg.addEventListener('click', (e) => { if (e.target === rateDlg) rateDlg.close(); });   // backdrop
 rateDlg.addEventListener('close', () => { rating = null; });
 
 function openRate(b: Beach, mine: Mine) {
-  rating = { b, mine };
+  rating = { b, mine, day: 0 };
   drawRate();
   if (!rateDlg.open) rateDlg.showModal();
 }
@@ -1508,26 +1559,27 @@ function drawRate() {
       <p class="small">We sent a link to <strong>${esc(a.email ?? '')}</strong>. Open it, then come back here.</p>
       <div class="row"><button type="button" class="btn primary fb-verified">I’ve confirmed it</button><button type="button" class="btn ghost fb-resend">Resend email</button></div>
       <p class="fb-msg small" role="status"></p></div>`;
-  else body = rateForm(mine, a.name);
-  rateDlg.innerHTML = head(mine.review || mine.report ? 'Update your post' : 'Rate & report') + body;
+  else body = rateForm(mine, a.name, rating.day ?? 0, rating.draft);
+  rateDlg.innerHTML = head(mine.review || reportForDay(mine, rating.day ?? 0) ? 'Update your post' : 'Rate & report') + body;
   rateDlg.querySelector<HTMLButtonElement>('.rate-close')!.onclick = () => rateDlg.close();
   const acct = rateDlg.querySelector<HTMLElement>('.rate-acct');
   if (acct) wireAccount(acct);
   wireRate(b, mine);
 }
 
-function rateForm(mine: Mine, accountName?: string): string {
-  const stars = mine.review?.stars ?? 0;
-  // Everything from the last post is filled in, however old, so it can be changed rather than re-entered.
-  const last = mine.report, current = reportIsCurrent(last);
+function rateForm(mine: Mine, accountName: string | undefined, day: number, draft?: { stars: number; as?: string; name: string }): string {
+  const stars = draft?.stars ?? mine.review?.stars ?? 0;
+  // One report per day: the chosen day's report is filled in, or the report section starts empty.
+  const last = reportForDay(mine, day);
   const on = new Set(last?.tags ?? []);
-  const prior = mine.review ?? last;
-  const when = Math.max(mine.review?.updated ?? 0, last?.created ?? 0);
-  const as = prior ? (prior.name ? 'name' : 'anon') : localStorage.getItem('fab:postAs');
-  const name = prior?.name ?? localStorage.getItem('fab:postName') ?? accountName ?? '';
+  const prior = mine.review ?? last ?? mine.reports[0];
+  const as = draft?.as ?? (prior ? (prior.name ? 'name' : 'anon') : localStorage.getItem('fab:postAs'));
+  const name = draft?.name ?? prior?.name ?? localStorage.getItem('fab:postName') ?? accountName ?? '';
+  const editing = [mine.review && 'your rating', last && `your report for ${dayLabel(day)}`].filter(Boolean).join(' and ');
+  const others = mine.reports.filter((r) => reportIsCurrent(r) && r !== last).length;
   return `
     <form class="rate-form" novalidate>
-      ${prior ? `<p class="rate-prev"><span aria-hidden="true">✏️</span> <span>Editing your post from <strong>${ago(when)}</strong>. Your answers are filled in below.${last && !current ? ` <span class="rp-old">Your report is older than ${REPORT_DAYS} days, so it’s no longer shown; post it again to bring it back.</span>` : ''}</span></p>` : ''}
+      ${editing || others ? `<p class="rate-prev"><span aria-hidden="true">✏️</span> <span>${editing ? `Editing ${editing}; your answers are filled in below.` : ''}${others ? ` <span class="rp-old">You’ve reported on ${others} other day${others === 1 ? '' : 's'} this week. Pick a day under When to see or change ${others === 1 ? 'it' : 'them'}.</span>` : ''}</span></p>` : ''}
       <section class="rate-stars">
         <div class="starpick" role="radiogroup" aria-label="Your rating">${[1, 2, 3, 4, 5].map((n) =>
           `<button type="button" role="radio" data-n="${n}" aria-checked="${n === stars}" class="${n <= stars ? 'on' : ''}" aria-label="${n} star${n === 1 ? '' : 's'}: ${STAR_WORDS[n]}">★</button>`).join('')}</div>
@@ -1535,10 +1587,21 @@ function rateForm(mine: Mine, accountName?: string): string {
       </section>
       <section class="rate-sec">
         <h3 class="rate-h">How was it? <span class="small">All optional · shown for ${REPORT_DAYS} days from that day</span></h3>
-        ${(() => { const k = last && current ? Math.min(6, Math.max(0, daysBefore(last.observed))) : 0; return `
         <div class="scale day-row">
           <label class="tg-label" for="fb-day">When</label>
-          <select id="fb-day" class="fb-day">${[0, 1, 2, 3, 4, 5, 6].map((i) => `<option value="${i}"${i === k ? ' selected' : ''}>${dayChoice(i)}</option>`).join('')}</select>
+          <select id="fb-day" class="fb-day">${[0, 1, 2, 3, 4, 5, 6].map((i) => `<option value="${i}"${i === day ? ' selected' : ''}>${dayChoice(i)}${reportForDay(mine, i) ? ' · your report' : ''}</option>`).join('')}</select>
+        </div>
+        ${(() => { const a = last?.act, v = last?.actRate ?? 0; return `
+        <div class="scale act-row">
+          <span class="tg-label" id="act-l">Activity</span>
+          <div class="actpick" role="group" aria-labelledby="act-l">${ACTIVITIES.map((x) => `<button type="button" class="chip" data-act="${x.id}" aria-pressed="${a === x.id}">${x.icon} ${esc(x.label)}</button>`).join('')}</div>
+        </div>
+        <div class="scale" data-scale="act"${a ? '' : ' hidden'}>
+          <span class="tg-label" id="sc-act">${a ? `${actOf(a).icon} ${actOf(a).label}` : ''}</span>
+          <div class="seg5 pick s-act" role="radiogroup" aria-labelledby="sc-act">${[1, 2, 3, 4, 5].map((i) =>
+            `<button type="button" role="radio" data-v="${i}" class="l${i}${i <= v ? ' on' : ''}" aria-checked="${i === v}" aria-label="${ACT_WORDS[i]}" title="${ACT_WORDS[i]}"></button>`).join('')}</div>
+          <span class="scale-word${v ? ' set' : ''}">${ACT_WORDS[v]}</span>
+          <span class="scale-ends" aria-hidden="true"><span>${ACT_WORDS[1]}</span><span>${ACT_WORDS[5]}</span></span>
         </div>`; })()}
         ${SCALES.map((sc) => { const v = last?.[sc.id] || 0; return `
           <div class="scale" data-scale="${sc.id}">
@@ -1576,10 +1639,10 @@ function rateForm(mine: Mine, accountName?: string): string {
       <footer class="rate-foot">
         <div class="rate-rm">
           ${mine.review ? '<button type="button" class="linkbtn fb-rm" data-kind="reviews">Remove rating</button>' : ''}
-          ${last ? '<button type="button" class="linkbtn fb-rm" data-kind="reports">Remove report</button>' : ''}
+          ${last ? `<button type="button" class="linkbtn fb-rm" data-kind="reports">Remove ${day === 0 ? 'today’s' : day === 1 ? 'yesterday’s' : 'this'} report</button>` : ''}
         </div>
         <button type="button" class="btn rate-cancel">Cancel</button>
-        <button type="submit" class="btn primary fb-post">${prior ? 'Update' : 'Post'}</button>
+        <button type="submit" class="btn primary fb-post">${mine.review || last ? 'Update' : 'Post'}</button>
       </footer>
     </form>`;
 }
@@ -1598,7 +1661,8 @@ function wireRate(b: Beach, mine: Mine) {
   form.addEventListener('click', (e) => { if ((e.target as Element).closest('.starpick, .tagpick, .seg, .seg5')) say(''); });
   form.addEventListener('input', () => say(''));
 
-  let stars = mine.review?.stars ?? 0;
+  const day = rating?.day ?? 0, last = reportForDay(mine, day);
+  let stars = rating?.draft?.stars ?? mine.review?.stars ?? 0;
   const pick = form.querySelectorAll<HTMLButtonElement>('.starpick button');
   const word = q<HTMLElement>('.star-word')!;
   const paint = (n: number) => {
@@ -1614,9 +1678,9 @@ function wireRate(b: Beach, mine: Mine) {
     c.setAttribute('aria-pressed', String(c.getAttribute('aria-pressed') !== 'true'));
   }));
   // Scales: tap a step to set it, tap it again to clear.
-  const scale: Record<ScaleId, number> = { clean: 0, amenities: 0, water: 0 };
-  form.querySelectorAll<HTMLElement>('.scale').forEach((row) => {
-    const id = row.dataset.scale as ScaleId, sc = SCALES.find((x) => x.id === id)!;
+  const scale: Record<ScaleId | 'act', number> = { clean: 0, amenities: 0, water: 0, act: 0 };
+  form.querySelectorAll<HTMLElement>('.scale[data-scale]').forEach((row) => {
+    const id = row.dataset.scale as ScaleId | 'act', sc = id === 'act' ? { words: ACT_WORDS } : SCALES.find((x) => x.id === id)!;
     const steps = row.querySelectorAll<HTMLButtonElement>('.seg5 button'), word = row.querySelector<HTMLElement>('.scale-word')!;
     scale[id] = Number(row.querySelector('[aria-checked="true"]')?.getAttribute('data-v') ?? 0);
     const paint = (n: number) => {
@@ -1634,6 +1698,24 @@ function wireRate(b: Beach, mine: Mine) {
       b.onmouseleave = () => paint(scale[id]);
     });
   });
+  // Activity: tap one to choose it (and show its rating bar), tap it again to clear both.
+  let act = (last?.act ?? null) as Activity | null;
+  const actRow = q<HTMLElement>('.scale[data-scale="act"]')!;
+  form.querySelectorAll<HTMLButtonElement>('.actpick .chip').forEach((c) => (c.onclick = () => {
+    act = act === c.dataset.act ? null : c.dataset.act as Activity;
+    form.querySelectorAll('.actpick .chip').forEach((x) => x.setAttribute('aria-pressed', String((x as HTMLElement).dataset.act === act)));
+    actRow.hidden = !act;
+    actRow.querySelector('.tg-label')!.textContent = act ? `${actOf(act).icon} ${actOf(act).label}` : '';
+    if (!act && scale.act) actRow.querySelector<HTMLButtonElement>(`[data-v="${scale.act}"]`)!.click();   // clears it
+  }));
+  // Switching day shows that day's report (or a blank one), keeping the stars and name already entered.
+  q<HTMLSelectElement>('.fb-day')!.onchange = (e) => {
+    if (!rating) return;
+    rating.day = Number((e.target as HTMLSelectElement).value);
+    rating.draft = { stars, as: q<HTMLInputElement>('input[name="as"]:checked')?.value, name: q<HTMLInputElement>('.fb-name')!.value };
+    drawRate();
+    rateDlg.querySelector<HTMLElement>('.fb-day')?.focus();
+  };
   const parkInput = q<HTMLInputElement>('.fb-parking')!, noParking = q<HTMLInputElement>('.fb-noparking')!;
   const parkWord = parkInput.closest('.scale')!.querySelector<HTMLElement>('.scale-word')!;
   parkInput.oninput = () => {
@@ -1659,14 +1741,16 @@ function wireRate(b: Beach, mine: Mine) {
     const tags = [...form.querySelectorAll<HTMLButtonElement>('.tagpick [aria-pressed="true"]')].map((c) => c.dataset.tag!);
     const as = q<HTMLInputElement>('input[name="as"]:checked')?.value;
     const name = nameInput.value.trim().replace(/\s+/g, ' ');
-    const reportWas = mine.report, reportShown = reportIsCurrent(reportWas);
+    const reportWas = last;
     const pv = parkInput.value.trim(), parking = noParking.checked ? 0 : pv === '' ? undefined : Number(pv);
     if (parking !== undefined && !(Number.isInteger(parking) && parking >= 0 && parking <= MAX_PARKING)) {
       parkInput.focus(); return say('Parking: enter a whole number up to 2,000, tick “No parking”, or leave it blank.');
     }
-    const daysAgo = Number(q<HTMLSelectElement>('.fb-day')!.value);
-    const report = { ...Object.fromEntries(SCALES.filter((sc) => scale[sc.id]).map((sc) => [sc.id, scale[sc.id]])), ...(parking !== undefined ? { parking } : {}), tags, daysAgo };
-    const hasReport = !!(SCALES.some((sc) => scale[sc.id]) || parking !== undefined || tags.length);
+    const daysAgo = day;
+    if (act && !scale.act) return say(`Rate how it was for ${actOf(act).label.toLowerCase()}, or tap ${actOf(act).label} again to skip it.`);
+    const report = { ...Object.fromEntries(SCALES.filter((sc) => scale[sc.id]).map((sc) => [sc.id, scale[sc.id]])), ...(parking !== undefined ? { parking } : {}), tags, daysAgo,
+      ...(act && scale.act ? { act, actRate: scale.act } : {}) };
+    const hasReport = !!(SCALES.some((sc) => scale[sc.id]) || parking !== undefined || tags.length || (act && scale.act));
     if (!stars && !hasReport && !reportWas) return say('Pick a star rating or describe today’s conditions.');
     if (!as) return say('Choose whether to show your name or post anonymously.');
     if (as === 'name' && !name) { nameInput.focus(); return say('Enter a name to show, or choose Anonymous.'); }
@@ -1676,10 +1760,11 @@ function wireRate(b: Beach, mine: Mine) {
     const sameName = (p?: { name?: string }) => (p?.name ?? undefined) === shown;
     const p = {
       stars: stars && (stars !== mine.review?.stars || !sameName(mine.review)) ? stars : undefined,
-      // An expired report is re-posted even unchanged, which brings it back for another week.
-      report: hasReport && (!reportWas || !reportShown || daysAgo !== daysBefore(reportWas.observed) || SCALES.some((sc) => (scale[sc.id] || undefined) !== reportWas[sc.id]) || parking !== reportWas.parking
-        || tags.join() !== reportWas.tags.join() || !sameName(reportWas)) ? report : undefined,
-      removeReport: !hasReport && !!reportWas,
+      // An older-format report (no day) is always re-saved, which moves it to that day's key.
+      report: hasReport && (!reportWas || !reportWas.day || SCALES.some((sc) => (scale[sc.id] || undefined) !== reportWas[sc.id]) || parking !== reportWas.parking
+        || tags.join() !== reportWas.tags.join() || (act ?? undefined) !== reportWas.act || (scale.act || undefined) !== reportWas.actRate || !sameName(reportWas)) ? report : undefined,
+      replace: reportWas && !reportWas.day ? reportWas.key : undefined,
+      removeReport: !hasReport && reportWas ? reportWas.key : undefined,
       name: shown,
     };
     if (!p.stars && !p.report && !p.removeReport) return say('Nothing has changed.');
@@ -1691,7 +1776,7 @@ function wireRate(b: Beach, mine: Mine) {
   };
   form.querySelectorAll<HTMLButtonElement>('.fb-rm').forEach((x) => (x.onclick = async () => {
     const kind = x.dataset.kind as 'reviews' | 'reports';
-    const err = await removeMine(kind, b.id);
+    const err = await removeMine(kind, b.id, kind === 'reports' ? last?.key : b.id);
     if (err) return say(err);
     rateDlg.close();
     loadFeedback(b, { fresh: true, msg: kind === 'reviews' ? 'Your rating was removed.' : 'Your report was removed.' });
@@ -1734,10 +1819,7 @@ function renderDetail(r: Ranked, refreshing = false) {
     <article class="detail">
       <div class="dhead">
         <h2>${esc(b.name)}</h2>
-        <button class="btn share" type="button" title="Share a link to this beach" aria-label="Share a link to this beach">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M7.5 8 12 3.5 16.5 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 11H6.5A1.5 1.5 0 0 0 5 12.5v7A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5H16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-          <span class="slabel"><span class="s-idle">Share</span><span class="s-done" aria-hidden="true">Copied</span></span>
-        </button>
+        ${shareBtn('Share a link to this beach')}
         <div class="savewrap">
           <button class="btn save" type="button" aria-haspopup="true" aria-expanded="false"></button>
           ${saveMenu(b)}
@@ -1986,7 +2068,14 @@ $('#locate').onclick = () => {
     if (a && ACTIVITIES.some((x) => x.id === a)) state.activity = a;
     const lat = parseFloat(q.get('lat') ?? ''), lon = parseFloat(q.get('lon') ?? '');
     const shared = state.beaches.find((b) => b.id === q.get('b'));
-    if (Number.isFinite(lat) && Number.isFinite(lon)) setOrigin({ lat, lon, label: q.get('from') || 'map point' }, { selectId: shared?.id });
+    const sharedList = listFromLink(q);
+    if (sharedList) {
+      if (!sharedList.list.beaches.length) { state.error = `None of the beaches in the shared list “${sharedList.list.name}” are listed any more.`; renderResults(); }
+      else {
+        openList(SHARED, sharedList.list);
+        if (sharedList.missing) state.notice = `${sharedList.missing} beach${sharedList.missing === 1 ? ' in this link is' : 'es in this link are'} no longer listed.`;
+      }
+    } else if (Number.isFinite(lat) && Number.isFinite(lon)) setOrigin({ lat, lon, label: q.get('from') || 'map point' }, { selectId: shared?.id });
     else if (shared) { setOrigin({ lat: shared.lat, lon: shared.lon, label: shared.name }, { selectId: shared.id }); map.setView([shared.lat, shared.lon], 13); }
     else renderResults();
   } catch {

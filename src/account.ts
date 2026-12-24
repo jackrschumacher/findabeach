@@ -177,7 +177,7 @@ export function deleteAccount(): Promise<string> {
 
 // ---------- ratings and condition reports ----------
 
-export type { Feedback, Kind, Report, ReportData, Review } from './firebase.ts';
+export type { Feedback, Kind, Mine, Report, ReportData, Review } from './firebase.ts';
 type Feedback = import('./firebase.ts').Feedback;
 
 const fbCache = new Map<string, { at: number; fb: Feedback }>();
@@ -208,10 +208,10 @@ export function siteStats() {
 }
 
 /** The signed-in user's own rating and report for a beach. */
-export async function myFeedback(beach: string) {
+export async function myFeedback(beach: string): Promise<import('./firebase.ts').Mine> {
   await ready();
-  if (acct.status !== 'in') return {};
-  try { return await (await fb()).getMine(beach); } catch { return {}; }
+  if (acct.status !== 'in') return { reports: [] };
+  try { return await (await fb()).getMine(beach); } catch { return { reports: [] }; }
 }
 
 /** The signed-in user's own ratings and reports, for their account page. */
@@ -230,19 +230,21 @@ export async function myPosts() {
 }
 
 
-export async function postFeedback(beach: string, p: { stars?: number; report?: import('./firebase.ts').ReportData; removeReport?: boolean; name?: string }): Promise<string> {
+/** report: save that day's report; replace: an older-format report it supersedes; removeReport: the pointer key of a report to delete. */
+export async function postFeedback(beach: string, p: { stars?: number; report?: import('./firebase.ts').ReportData; replace?: string; removeReport?: string; name?: string }): Promise<string> {
   const err = await run(async (m) => {
     postsCache = undefined;
     if (p.stars) await m.saveReview(beach, p.stars, p.name);
-    if (p.report) await m.saveReport(beach, p.report, p.name);
-    else if (p.removeReport) await m.removeFeedback('reports', beach);
+    if (p.report) await m.saveReport(beach, p.report, p.name, p.replace);
+    else if (p.removeReport) await m.removeFeedback('reports', p.removeReport);
   });
   fbCache.delete(beach);
   return err;
 }
 
-export async function removeMine(kind: import('./firebase.ts').Kind, beach: string): Promise<string> {
-  const err = await run((m) => m.removeFeedback(kind, beach));
+/** Remove the user's rating (key = beach) or one report (key = its pointer). */
+export async function removeMine(kind: import('./firebase.ts').Kind, beach: string, key = beach): Promise<string> {
+  const err = await run((m) => m.removeFeedback(kind, key));
   fbCache.delete(beach); postsCache = undefined;
   return err;
 }
