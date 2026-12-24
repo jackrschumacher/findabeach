@@ -204,6 +204,13 @@ export async function myFeedback(beach: string) {
   try { return await (await fb()).getMine(beach); } catch { return {}; }
 }
 
+/** The signed-in user's own ratings and reports, for their account page. */
+export async function myPosts() {
+  await ready();
+  if (acct.status !== 'in') return [];
+  return (await fb()).getMyPosts();
+}
+
 export async function postFeedback(beach: string, p: { stars?: number; report?: import('./firebase.ts').ReportData; removeReport?: boolean; name?: string }): Promise<string> {
   const err = await run(async (m) => {
     if (p.stars) await m.saveReview(beach, p.stars, p.name);

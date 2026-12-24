@@ -4,7 +4,7 @@ import './style.css';
 
 import type { Beach, BeachFile } from './types.ts';
 import { aboutHtml } from './about.ts';
-import { account, beachFeedback, cachedFeedback, checkVerified, myFeedback, postFeedback, removeMine, type Feedback, type Report, type Review } from './account.ts';
+import { account, beachFeedback, cachedFeedback, checkVerified, myFeedback, myPosts, postFeedback, removeMine, type Feedback, type Report, type Review } from './account.ts';
 import { deleteAccount, onAccountChange, onListsSynced, resendVerification, resetPassword, signInEmail, signInGoogle, signOut, signUpEmail } from './account.ts';
 import { allSaved, createList, deleteList, getList, getLists, renameList, savedIds, setInList, type ListBeach } from './lists.ts';
 import { AREAS, JUMPS, areaName, findIsland, islandName } from './regions.ts';
@@ -1005,6 +1005,7 @@ function renderListsView(el: HTMLElement, err: string) {
     <button class="btn ghost back-lists">← Back</button>
     <h2>Your lists</h2>
     ${accountBox()}
+    ${account().status === 'in' ? '<section class="myposts" aria-labelledby="myposts-h"><h3 id="myposts-h">Your ratings &amp; reports</h3><p class="small">Loading…</p></section>' : ''}
     <p class="small">Open a list to rank its beaches for the current activity and time, wherever they are.</p>
     ${lists.length ? `<ul class="list lists">${lists.map((l) => `
       <li class="list-row" data-id="${l.id}">
@@ -1018,6 +1019,7 @@ function renderListsView(el: HTMLElement, err: string) {
     <form class="newlist"><input name="n" placeholder="New list name" aria-label="New list name" maxlength="60" autocomplete="off"/><button class="btn">Create list</button></form>`;
   el.querySelector<HTMLButtonElement>('.back-lists')!.onclick = () => { state.showLists = false; renderResults(); };
   wireAccount(el);
+  loadMyPosts(el);
   el.querySelectorAll<HTMLElement>('.list-row').forEach((row) => {
     const id = row.dataset.id!;
     row.querySelector<HTMLButtonElement>('.list-open')!.onclick = () => openList(id);
@@ -1078,6 +1080,32 @@ function accountBox(): string {
       <p class="acct-msg small" role="status"></p>
       <p class="small">Lists you already have here join your account. Signing in stores your email and lists with Google Firebase. ${RECAPTCHA_NOTE}</p>
     </section>`;
+}
+
+/** The account page's list of the user's own posts; each opens its beach. */
+async function loadMyPosts(el: HTMLElement) {
+  const box = el.querySelector<HTMLElement>('.myposts');
+  if (!box) return;
+  let posts: Awaited<ReturnType<typeof myPosts>>;
+  try { posts = await myPosts(); } catch { posts = []; if (box.isConnected) box.querySelector('p')!.textContent = 'Couldn’t load your posts.'; return; }
+  if (!box.isConnected) return;
+  const h = box.querySelector('h3')!.outerHTML;
+  if (!posts.length) { box.innerHTML = `${h}<p class="small">Nothing yet. Open a beach and use <strong>★ Rate</strong> to post one.</p>`; return; }
+  box.innerHTML = `${h}<ul class="mp-list">${posts.map((p) => {
+    const b = state.beaches.find((x) => x.id === p.beach);
+    const r = p.report, live = reportIsCurrent(r);
+    const bits = r ? [
+      ...SCALES.filter((sc) => r[sc.id]).map((sc) => `<span class="mp-bit mp-${sc.id}" title="${sc.label}">${sc.label}: <b>${sc.words[r[sc.id]!]}</b></span>`),
+      ...(r.parking !== undefined ? [`<span class="mp-bit">🅿️ <b>${r.parking ? fmtSpots(r.parking) : 'No parking'}</b></span>`] : []),
+      ...r.tags.filter(tagOf).map((t) => `<span class="mp-bit">${tagOf(t)!.icon} ${esc(tagOf(t)!.label)}</span>`),
+    ] : [];
+    const who = (p.review ?? r)?.name ? `as ${esc((p.review ?? r)!.name!)}` : 'anonymously';
+    return `<li><button type="button" class="mp-item" data-beach="${esc(p.beach)}"${b ? '' : ' disabled'}>
+      <span class="mp-top"><span class="mp-name">${esc(b?.name ?? 'Beach no longer listed')}</span>${p.review ? `<span class="mp-stars" aria-label="${p.review.stars} of 5 stars">${starRow(p.review.stars)}</span>` : ''}</span>
+      ${r ? `<span class="mp-rep">${live ? '' : `<span class="mp-old">Report no longer shown</span>`}${bits.join('')}</span>` : ''}
+      <span class="small">${b ? esc(place(b)) + ' · ' : ''}${ago(p.when)} · ${who}${r ? ` · report for ${dayLabel(daysBefore(r.observed))}` : ''}</span>
+    </button></li>`; }).join('')}</ul>`;
+  box.querySelectorAll<HTMLButtonElement>('.mp-item').forEach((btn) => btn.onclick = () => { state.showLists = false; select(btn.dataset.beach!); });
 }
 
 function wireAccount(el: HTMLElement) {
@@ -1233,7 +1261,18 @@ async function loadFeedback(b: Beach, opts: { fresh?: boolean; msg?: string } = 
   renderFeedback(b, fb, mine, opts.msg);
 }
 
-const reportIsCurrent = (r?: Report) => !!r && Date.now() - r.created < REPORT_DAYS * 86400_000;
+// A report counts for REPORT_DAYS from the day the person was there (which can be up to a week back).
+const reportIsCurrent = (r?: Report) => !!r && Date.now() - r.observed < REPORT_DAYS * 86400_000;
+/** Whole calendar days between a time and today, in local time. */
+const daysBefore = (t: number) => { const a = new Date(t), b = new Date(); a.setHours(0, 0, 0, 0); b.setHours(0, 0, 0, 0); return Math.round((b.getTime() - a.getTime()) / 86400_000); };
+const dayLabel = (k: number) => (k <= 0 ? 'today' : k === 1 ? 'yesterday' : `${k} days ago`);
+/** The choices for "When were you there?": today and the 6 days before. */
+const dayChoice = (k: number) => {
+  if (k === 0) return 'Today';
+  if (k === 1) return 'Yesterday';
+  const d = new Date(); d.setDate(d.getDate() - k);
+  return d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+};
 
 /** The ratings card in the beach panel. */
 function renderFeedback(b: Beach, fb: Feedback | string, mine: Mine, msg = '') {
@@ -1282,7 +1321,7 @@ function renderFeedback(b: Beach, fb: Feedback | string, mine: Mine, msg = '') {
         ${overall}
       </div>` : ''}
       <div class="fb-week">
-        <p class="fb-sub">This week ${fb.reports.length ? `<span class="small">${fb.reports.length} report${fb.reports.length === 1 ? '' : 's'} · latest ${ago(fb.reports[0].created)}</span>` : ''}</p>
+        <p class="fb-sub">This week ${fb.reports.length ? `<span class="small">${fb.reports.length} report${fb.reports.length === 1 ? '' : 's'} · latest from ${dayLabel(daysBefore(fb.reports[0].observed))}</span>` : ''}</p>
         ${fb.reports.length ? `${meters}${reportTags.length
           ? `<div class="chips fb-tags">${reportTags.map(([t, n]) => `<span>${tagOf(t)!.icon} ${esc(tagOf(t)!.label)}${fb.reports.length > 1 ? ` <b>${n}</b>` : ''}</span>`).join('')}</div>` : ''}`
           : `<p class="small">No condition reports in the last ${REPORT_DAYS} days.</p>`}
@@ -1354,7 +1393,12 @@ function rateForm(mine: Mine, accountName?: string): string {
         <p class="star-word${stars ? ' set' : ''}">${STAR_WORDS[stars]}</p>
       </section>
       <section class="rate-sec">
-        <h3 class="rate-h">How is it today? <span class="small">All optional · shown for ${REPORT_DAYS} days</span></h3>
+        <h3 class="rate-h">How was it? <span class="small">All optional · shown for ${REPORT_DAYS} days from that day</span></h3>
+        ${(() => { const k = last && current ? Math.min(6, Math.max(0, daysBefore(last.observed))) : 0; return `
+        <div class="scale day-row">
+          <label class="tg-label" for="fb-day">When</label>
+          <select id="fb-day" class="fb-day">${[0, 1, 2, 3, 4, 5, 6].map((i) => `<option value="${i}"${i === k ? ' selected' : ''}>${dayChoice(i)}</option>`).join('')}</select>
+        </div>`; })()}
         ${SCALES.map((sc) => { const v = last?.[sc.id] || 0; return `
           <div class="scale" data-scale="${sc.id}">
             <span class="tg-label" id="sc-${sc.id}"${'tip' in sc ? ` title="${sc.tip}"` : ''}>${sc.label}</span>
@@ -1479,7 +1523,8 @@ function wireRate(b: Beach, mine: Mine) {
     if (parking !== undefined && !(Number.isInteger(parking) && parking >= 0 && parking <= MAX_PARKING)) {
       parkInput.focus(); return say('Parking: enter a whole number up to 2,000, tick “No parking”, or leave it blank.');
     }
-    const report = { ...Object.fromEntries(SCALES.filter((sc) => scale[sc.id]).map((sc) => [sc.id, scale[sc.id]])), ...(parking !== undefined ? { parking } : {}), tags };
+    const daysAgo = Number(q<HTMLSelectElement>('.fb-day')!.value);
+    const report = { ...Object.fromEntries(SCALES.filter((sc) => scale[sc.id]).map((sc) => [sc.id, scale[sc.id]])), ...(parking !== undefined ? { parking } : {}), tags, daysAgo };
     const hasReport = !!(SCALES.some((sc) => scale[sc.id]) || parking !== undefined || tags.length);
     if (!stars && !hasReport && !reportWas) return say('Pick a star rating or describe today’s conditions.');
     if (!as) return say('Choose whether to show your name or post anonymously.');
@@ -1491,7 +1536,7 @@ function wireRate(b: Beach, mine: Mine) {
     const p = {
       stars: stars && (stars !== mine.review?.stars || !sameName(mine.review)) ? stars : undefined,
       // An expired report is re-posted even unchanged, which brings it back for another week.
-      report: hasReport && (!reportWas || !reportShown || SCALES.some((sc) => (scale[sc.id] || undefined) !== reportWas[sc.id]) || parking !== reportWas.parking
+      report: hasReport && (!reportWas || !reportShown || daysAgo !== daysBefore(reportWas.observed) || SCALES.some((sc) => (scale[sc.id] || undefined) !== reportWas[sc.id]) || parking !== reportWas.parking
         || tags.join() !== reportWas.tags.join() || !sameName(reportWas)) ? report : undefined,
       removeReport: !hasReport && !!reportWas,
       name: shown,

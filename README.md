@@ -19,7 +19,7 @@ Node equivalents: `npm run dev | build | data | deploy`. Node must be 22.6 or la
 Optional sign-in (Google, email/password) syncs saved lists (`users/{uid}`) and lets visitors with a confirmed email post star ratings and condition reports:
 
 - `beaches/{beach}/reviews/{id}`: `stars` 1–5, optional `name`. Kept indefinitely.
-- `beaches/{beach}/reports/{id}`: `tags` from a fixed set, optional `name`. Shown for 7 days.
+- `beaches/{beach}/reports/{id}`: optional `clean`, `amenities`, `water` (1–5), `parking` (spots, 0 = none), `tags` from a fixed set, `name`; `observed` is the day they were there (up to 7 days back). Shown for 7 days from `observed`.
 - `users/{uid}/{reviews|reports}/{beach}` = `{ id }`: private pointer to the user's post. Public ids are random, so anonymous posts can't be linked to an account or to each other. One of each per person per beach.
 
 Firebase loads when a beach is opened (to read ratings), when sign-in is opened, or for signed-in visitors. Ratings don't affect the score.

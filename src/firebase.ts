@@ -119,10 +119,11 @@ export interface Review { stars: number; name?: string; updated: number }
  *  water 1–5 (glassy → rough), heads-up tags. */
 export const SCALE_IDS = ['clean', 'amenities', 'water'] as const;
 export type ScaleId = typeof SCALE_IDS[number];
-export interface ReportData { clean?: number; amenities?: number; water?: number; parking?: number; tags: string[] }   // parking: estimated spots, 0 = none
+// parking: estimated spots, 0 = none. daysAgo: when they were there, 0 (today) … 6.
+export interface ReportData { clean?: number; amenities?: number; water?: number; parking?: number; tags: string[]; daysAgo?: number }
 export const MAX_PARKING = 2000;
-export interface Report extends ReportData { name?: string; created: number }
-const toReport = (x: Record<string, any>): Report => ({ clean: x.clean, amenities: x.amenities, water: x.water, parking: x.parking, tags: x.tags ?? [], name: x.name, created: ms(x.created) });
+export interface Report extends ReportData { name?: string; created: number; observed: number }   // observed: the day they were there
+const toReport = (x: Record<string, any>): Report => ({ clean: x.clean, amenities: x.amenities, water: x.water, parking: x.parking, tags: x.tags ?? [], name: x.name, created: ms(x.created), observed: ms(x.observed ?? x.created) });
 export interface Feedback {
   avg: number | null; count: number; dist: number[];   // dist[0] = 1-star count
   reviews: Review[];
@@ -139,6 +140,8 @@ export async function getFeedback(beach: string): Promise<Feedback> {
   const [dist, recent, rep, overall] = await Promise.all([
     Promise.all([1, 2, 3, 4, 5].map((n) => getAggregateFromServer(query(reviews, where('stars', '==', n)), { n: count() }).then((a) => a.data().n))),
     getDocs(query(reviews, orderBy('updated', 'desc'), limit(5))),
+    // A report's day is never after it was posted, so everything seen in the window was also posted in it.
+    // Querying by `created` keeps reports from before `observed` existed (they count as the day posted).
     getDocs(query(reports, where('created', '>=', since), orderBy('created', 'desc'), limit(50))),
     Promise.all([...SCALE_IDS, 'parking' as const].map((id) => getAggregateFromServer(query(reports, where(id, '>=', id === 'parking' ? 0 : 1)), { n: count(), avg: average(id) })
       .then((a) => [id, a.data()] as const))),
@@ -149,7 +152,7 @@ export async function getFeedback(beach: string): Promise<Feedback> {
     avg: total ? dist.reduce((a, c, i) => a + c * (i + 1), 0) / total : null,
     dist,
     reviews: recent.docs.map((d) => ({ stars: d.data().stars, name: d.data().name, updated: ms(d.data().updated) })),
-    reports: rep.docs.map((d) => toReport(d.data())),
+    reports: rep.docs.map((d) => toReport(d.data())).filter((r) => r.observed >= since.toMillis()).sort((a, b) => b.observed - a.observed),
     overall: Object.fromEntries(overall.filter(([, a]) => a.n && a.avg !== null).map(([id, a]) => [id, { avg: a.avg!, n: a.n }])),
   };
 }
@@ -169,6 +172,26 @@ export async function getMine(beach: string): Promise<{ review?: Review; report?
     else out.report = toReport(x);
   }
   return out;
+}
+
+/** Every rating and report this user has posted, newest first, one entry per beach. */
+export interface MyPost { beach: string; review?: Review; report?: Report; when: number }
+export async function getMyPosts(): Promise<MyPost[]> {
+  const u = auth.currentUser;
+  if (!u) return [];
+  const byBeach = new Map<string, MyPost>();
+  await Promise.all(KINDS.map(async (kind) => {
+    const ptrs = await getDocs(collection(db, 'users', u.uid, kind));
+    await Promise.all(ptrs.docs.map(async (p) => {
+      const d = await getDoc(doc(db, 'beaches', p.id, kind, p.data().id));
+      if (!d.exists()) return;
+      const x = d.data(), e = byBeach.get(p.id) ?? { beach: p.id, when: 0 };
+      if (kind === 'reviews') { e.review = { stars: x.stars, name: x.name, updated: ms(x.updated) }; e.when = Math.max(e.when, e.review.updated); }
+      else { e.report = toReport(x); e.when = Math.max(e.when, e.report.created); }
+      byBeach.set(p.id, e);
+    }));
+  }));
+  return [...byBeach.values()].sort((a, b) => b.when - a.when);
 }
 
 async function putFeedback(kind: Kind, beach: string, data: Record<string, unknown>) {
@@ -192,8 +215,17 @@ export const saveReport = (beach: string, r: ReportData, name?: string) =>
   putFeedback('reports', beach, {
     ...Object.fromEntries(SCALE_IDS.filter((id) => r[id]).map((id) => [id, r[id]])), ...(r.tags.length ? { tags: r.tags } : {}),
     ...(r.parking !== undefined ? { parking: r.parking } : {}),
-    ...(name ? { name } : {}), created: serverTimestamp(),
+    ...(name ? { name } : {}), created: serverTimestamp(), observed: observedAt(r.daysAgo ?? 0),
   });
+
+/** Today is the server's time (so a wrong device clock can't date it in the future); earlier days are noon that day. */
+function observedAt(daysAgo: number) {
+  if (!daysAgo) return serverTimestamp();
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  d.setHours(12, 0, 0, 0);
+  return Timestamp.fromDate(d);
+}
 
 export async function removeFeedback(kind: Kind, beach: string) {
   const u = auth.currentUser!;
