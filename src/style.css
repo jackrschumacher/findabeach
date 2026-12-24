@@ -182,6 +182,14 @@ kbd { font: 500 0.72rem ui-monospace, monospace; color: var(--muted); background
 /* Jump-to-region control on the map */
 .basemap button { display: flex; align-items: center; gap: 6px; font: inherit; font-size: 0.85rem; font-weight: 600; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); box-shadow: 0 1px 4px rgb(0 0 0 / 0.2); cursor: pointer; }
 .basemap button:hover { background: var(--hover); }
+/* One joined control: [🌐 Jump (phones)] [📍 Locate] [Map/Satellite], split by thin dividers */
+.leaflet-control.basemap { display: flex; align-items: stretch; gap: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.2); overflow: hidden; }
+.leaflet-control.basemap > button, #map .leaflet-control.basemap > .leaflet-control.jump { border: 0; border-radius: 0; box-shadow: none; background: none; }
+.leaflet-control.basemap > * + * { border-left: 1px solid var(--line) !important; }
+.leaflet-control.basemap > button:hover, #map .leaflet-control.basemap > .leaflet-control.jump:hover { background: var(--hover); }
+.basemap .locate { justify-content: center; width: 40px; padding: 0; font-size: 1.05rem; }
+.basemap .locate.busy { opacity: 0.7; cursor: progress; }
 @media (pointer: coarse) { .basemap button { min-height: 40px; font-size: 16px; } }
 .leaflet-tooltip.beach-label { background: none; border: 0; box-shadow: none; padding: 0; color: #fff; font: 600 12px system-ui, sans-serif; text-shadow: 0 0 3px #000, 0 0 2px #000, 0 1px 2px #000; white-space: nowrap; pointer-events: none; }
 .leaflet-tooltip.beach-label::before { display: none; }
@@ -321,15 +329,47 @@ kbd { font: 500 0.72rem ui-monospace, monospace; color: var(--muted); background
 .btn.share.icon-share .slabel { display: none; }
 .btn.share.icon-share.done svg { color: var(--good); }
 .btn.share.icon-share.done::after { content: '✓'; color: var(--good); font-weight: 700; margin-left: 2px; }
-.list-row { display: grid; grid-template-columns: 1fr auto auto auto; gap: 4px; align-items: stretch; }
-.list-open { text-align: left; font: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; cursor: pointer; color: inherit; min-width: 0; }
-.list-open:hover { border-color: var(--sea); }
-.list-open .meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Each list is its own card, marked by its colour (--lc): a badge and a stripe down the left */
+.lists { gap: 10px; }
+.list-row { --lc: var(--sea); position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+  box-shadow: inset 5px 0 0 var(--lc); transition: border-color 0.15s, box-shadow 0.15s; }
+.list-row:hover, .list-row:focus-within { border-color: color-mix(in srgb, var(--lc) 55%, var(--line)); box-shadow: inset 5px 0 0 var(--lc), 0 2px 10px var(--shadow); }
+.list-open { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; width: 100%; text-align: left; font: inherit; background: none; border: 0;
+  padding: 12px 12px 8px 17px; cursor: pointer; color: inherit; min-width: 0; }
+.list-open .body { display: grid; gap: 2px; min-width: 0; }
+.list-open .name { font-weight: 700; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-open .meta { font-size: 0.8rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-badge { --lc: var(--sea); display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--lc); color: #fff;
+  font-weight: 700; font-size: 1.1rem; line-height: 1; }
+.lc-badge.sm { width: 20px; height: 20px; border-radius: 6px; font-size: 0.7rem; vertical-align: -4px; }
+.lc-beaches { display: flex; gap: 4px; margin-top: 5px; min-width: 0; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.lc-b { flex: none; max-width: 75%; font-size: 0.75rem; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--lc) 12%, transparent); color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-b.more { flex: none; color: var(--muted); }
+.lc-go { font-size: 1.5rem; color: var(--muted); padding: 0 2px; }
+.list-open:hover .lc-go { color: var(--lc); }
+/* Edit beaches opens full width beneath the buttons, which stay on the summary's line */
+.lc-foot { display: grid; grid-template-columns: 1fr auto; align-items: start; padding: 0 6px 6px 17px; min-height: 34px; }
+.lc-foot > .list-beaches, .lc-foot > span:first-child { grid-area: 1 / 1 / 2 / 3; }
+.lc-actions { grid-area: 1 / 2; position: relative; display: flex; align-items: center; gap: 2px; }
+.lc-actions .icon-btn { height: 34px; }
+.lchip { display: inline-flex; align-items: center; gap: 6px; padding-left: 6px; max-width: 100%; }
+.chips .lchip span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chips .lchip span { background: none; padding: 0; border-radius: 0; font-size: inherit; }
+.chips .lchip .lc-badge { background: var(--lc); border-radius: 6px; font-size: 0.7rem; }
+.chips .lchip .small { font-size: 0.8rem; }
+.lchip:hover { border-color: var(--lc); }
+.listbar[style] { background: color-mix(in srgb, var(--lc) 12%, var(--surface)); box-shadow: inset 4px 0 0 var(--lc); }
+.savel .lc-badge { margin-left: 2px; }
+.sl-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon-btn { min-width: 40px; font: inherit; color: var(--muted); background: none; border: 1px solid transparent; border-radius: 10px; cursor: pointer; padding: 0 8px; }
 .icon-btn:hover { color: var(--ink); border-color: var(--line); }
 .icon-btn.armed { color: #fff; background: var(--bad); border-color: var(--bad); font-size: 0.8rem; }
-.list-beaches { grid-column: 1 / -1; margin: 0 0 6px 12px; font-size: 0.88rem; }
-.list-beaches summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.list-beaches { flex: 1; min-width: 0; margin: 0; font-size: 0.85rem; }
+.list-beaches summary { cursor: pointer; color: var(--muted); padding: 7px 0; }
+.list-beaches summary { width: max-content; }
+.list-beaches ul { padding-right: 6px !important; }
 .list-beaches ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
 .list-beaches li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .rename { font: inherit; width: 100%; padding: 2px 6px; border: 1px solid var(--sea); border-radius: 6px; background: var(--surface); color: var(--ink); }
@@ -485,7 +525,7 @@ div.card .ic .ic-i { font-size: 0.9rem; }
 @keyframes acct-flash { from { box-shadow: 0 0 0 3px var(--sea); } to { box-shadow: 0 0 0 3px transparent; } }
 /* Jump to…: a box on desktop; on phones a globe button beside the Map/Satellite switch */
 .jump-ic { display: none; }
-.leaflet-control.basemap.with-jump { display: flex; align-items: stretch; gap: 8px; }
+
 @media (max-width: 760px) {
   #map .leaflet-control.jump { position: relative; margin: 0; width: 40px; min-height: 34px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 1px 4px rgb(0 0 0 / 0.2); color: var(--ink); box-sizing: border-box; float: none; clear: none; }
   .jump-ic { display: grid; place-items: center; width: 100%; height: 100%; pointer-events: none; }

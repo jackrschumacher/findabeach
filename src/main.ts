@@ -144,7 +144,6 @@ document.querySelector('#app')!.innerHTML = `
       <button id="open-search" class="search-trigger" type="button" aria-haspopup="dialog" aria-keyshortcuts="/ Control+K Meta+K">
         ${SEARCH_SVG}<span>Search</span><kbd>/</kbd>
       </button>
-      <button id="locate" class="btn primary icon" type="button" title="Use my location" aria-label="Use my location">📍</button>
       <button id="lists-btn" class="btn icon" type="button" title="Your lists" aria-label="Your lists">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12a1 1 0 0 1 1 1V21l-7-4.5L5 21V4.5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
       </button>
@@ -237,7 +236,7 @@ function setBasemap(b: Basemap) {
   map.getContainer().classList.toggle('sat', b === 'satellite');
   void showLabels(b === 'satellite');
   if (state.beaches.length) updateBeachLayer();   // beach-name labels only show on satellite
-  const btn = document.querySelector<HTMLButtonElement>('.basemap button');
+  const btn = document.querySelector<HTMLButtonElement>('.basemap .bm-toggle');
   if (btn) {
     // The button names the view it switches to.
     btn.innerHTML = b === 'satellite' ? '<span aria-hidden="true">🗺️</span> Map' : '<span aria-hidden="true">🛰️</span> Satellite';
@@ -247,10 +246,11 @@ function setBasemap(b: Basemap) {
 }
 class BasemapControl extends L.Control {
   onAdd() {
+    // "Use my location" sits beside the Map/Satellite switch.
     const div = L.DomUtil.create('div', 'basemap');
-    div.innerHTML = '<button type="button"></button>';
+    div.innerHTML = '<button id="locate" class="locate" type="button" title="Use my location" aria-label="Use my location">📍</button><button type="button" class="bm-toggle"></button>';
     L.DomEvent.disableClickPropagation(div);
-    div.querySelector('button')!.onclick = () => setBasemap(basemap === 'satellite' ? 'map' : 'satellite');
+    div.querySelector<HTMLButtonElement>('.bm-toggle')!.onclick = () => setBasemap(basemap === 'satellite' ? 'map' : 'satellite');
     return div;
   }
 }
@@ -799,12 +799,33 @@ function showListsView() {
   scrollPanelTo('#results');
 }
 
+// ---------- list identity: each list gets its own colour and badge ----------
+// Colours come from the list's id, so they stay the same on every device; clashes go to the next unused colour.
+const LIST_COLORS = ['#0f766e', '#7c3aed', '#c2410c', '#1d4ed8', '#be185d', '#15803d', '#a16207', '#b91c1c', '#0369a1', '#6d28d9'];
+function listColors(lists: BeachList[]): Map<string, string> {
+  const out = new Map<string, string>(), used = new Set<number>();
+  for (const l of lists) {
+    let i = [...l.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % LIST_COLORS.length;
+    for (let k = 0; k < LIST_COLORS.length && used.has(i) && used.size < LIST_COLORS.length; k++) i = (i + 1) % LIST_COLORS.length;
+    used.add(i); out.set(l.id, LIST_COLORS[i]);
+  }
+  return out;
+}
+/** A list's badge: the emoji its name starts with, or its first letter. */
+function listMark(name: string): string {
+  const emoji = name.match(/^\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/u);
+  return emoji ? emoji[0] : ([...name.trim()][0] ?? '?').toUpperCase();
+}
+/** The name without a leading emoji (it is already shown in the badge). */
+const listTitle = (name: string) => name.replace(/^\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*\s*/u, '') || name;
+const listBadge = (l: BeachList, color: string, cls = '') => `<span class="lc-badge${cls ? ' ' + cls : ''}" style="--lc:${color}" aria-hidden="true">${esc(listMark(l.name))}</span>`;
+
 /** The Save control on a beach: a checkbox per list, and a box to start a new list. */
 function saveMenu(b: Beach): string {
-  const lists = getLists();
+  const lists = getLists(), colors = listColors(lists);
   return `<div class="savebox" role="group" aria-label="Save to lists" hidden>
     <p class="small">Save to a list (kept in this browser)</p>
-    ${lists.map((l) => `<label class="savel"><input type="checkbox" data-list="${l.id}" ${l.beaches.some((x) => x.id === b.id) ? 'checked' : ''}/> ${esc(l.name)} <span class="small">${l.beaches.length}</span></label>`).join('')}
+    ${lists.map((l) => `<label class="savel"><input type="checkbox" data-list="${l.id}" ${l.beaches.some((x) => x.id === b.id) ? 'checked' : ''}/> ${listBadge(l, colors.get(l.id)!, 'sm')}<span class="sl-name">${esc(listTitle(l.name))}</span> <span class="small">${l.beaches.length}</span></label>`).join('')}
     <form class="newlist"><input name="n" placeholder="${lists.length ? 'New list' : 'Favorites'}" aria-label="New list name" maxlength="60" autocomplete="off"/><button class="btn">${lists.length ? 'Add list' : 'Save'}</button></form>
   </div>`;
 }
@@ -1006,8 +1027,8 @@ function renderResults(loadingText?: string) {
   if (state.showLists) return renderListsView(el, err);
   if (!state.origin) {
     const n = state.beaches.length;
-    const lists = getLists();
-    el.innerHTML = `${err}${lists.length ? `<h3 class="saved-h">Your lists</h3><div class="chips listchips">${lists.map((l) => `<button class="chip" data-list="${l.id}">📋 ${esc(l.name)} <span class="small">${l.beaches.length}</span></button>`).join('')}</div>` : ''}<div class="empty"><p>Search for a place, use your location, or click the map to rank the ${NEAREST} nearest beaches for your activity, using live wind, wave, tide and alert data.</p>
+    const lists = getLists(), colors = listColors(lists);
+    el.innerHTML = `${err}${lists.length ? `<h3 class="saved-h">Your lists</h3><div class="chips listchips">${lists.map((l) => `<button class="chip lchip" data-list="${l.id}" style="--lc:${colors.get(l.id)}">${listBadge(l, colors.get(l.id)!, 'sm')}<span>${esc(listTitle(l.name))}</span> <span class="small">${l.beaches.length}</span></button>`).join('')}</div>` : ''}<div class="empty"><p>Search for a place, use your location, or click the map to rank the ${NEAREST} nearest beaches for your activity, using live wind, wave, tide and alert data.</p>
       <p class="small">${n ? `${n.toLocaleString()} named beaches` : 'Beaches'} across the 50 states, Puerto Rico, the U.S. Virgin Islands, Guam, the Northern Mariana Islands, American Samoa and the British Virgin Islands. Coral dots are sea beaches, blue dots lake and river beaches.</p></div>`;
     el.querySelectorAll<HTMLButtonElement>('.listchips .chip').forEach((c) => (c.onclick = () => openList(c.dataset.list!)));
     return;
@@ -1017,7 +1038,7 @@ function renderResults(loadingText?: string) {
   const act = ACTIVITIES.find((a) => a.id === state.activity)!;
   el.innerHTML = `${err}
     ${state.list
-      ? `<div class="listbar${state.shared ? ' shared' : ''}"><span class="lb-name">${state.shared ? '🔗 Shared list: ' : '📋 '}<strong>${esc(state.origin.label)}</strong> · ${state.ranked.length} beach${state.ranked.length === 1 ? '' : 'es'}</span>
+      ? `<div class="listbar${state.shared ? ' shared' : ''}"${(() => { const l = currentList(); return l && !state.shared ? ` style="--lc:${listColors(getLists()).get(l.id)}"` : ''; })()}><span class="lb-name">${state.shared ? '🔗 Shared list: ' : (() => { const l = currentList(); return l ? listBadge(l, listColors(getLists()).get(l.id)!, 'sm') + ' ' : '📋 '; })()}<strong>${esc(state.shared ? state.origin.label : listTitle(state.origin.label))}</strong> · ${state.ranked.length} beach${state.ranked.length === 1 ? '' : 'es'}</span>
           <span class="lb-actions">${state.shared ? '<button class="btn primary save-shared" type="button">☆ Save a copy</button>' : shareBtn('Share a link to this list', 'share-list')}<button class="btn ghost close-list">Close</button></span></div>
          <h2>Best for ${act.label.toLowerCase()} in this list ${info(rankInfo())}</h2>`
       : `<h2>Best for ${act.label.toLowerCase()} near ${esc(state.origin.label)} ${info(rankInfo())}</h2>`}
@@ -1127,7 +1148,7 @@ function wireSave(b: Beach) {
 }
 
 function renderListsView(el: HTMLElement, err: string) {
-  const lists = getLists(), a = account(), signedIn = a.status === 'in', tab = state.profileTab;
+  const lists = getLists(), colors = listColors(lists), a = account(), signedIn = a.status === 'in', tab = state.profileTab;
   const saved = new Set(lists.flatMap((l) => l.beaches.map((x) => x.id))).size;
   const stat = (t: 'lists' | 'posts', n: string, label: string, id = '') => `<button type="button" class="pstat" data-tab="${t}"><b${id ? ` id="${id}"` : ''}>${n}</b><span>${label}</span></button>`;
   const tabBtn = (t: 'lists' | 'posts', label: string, n: string, id = '') =>
@@ -1161,16 +1182,29 @@ function renderListsView(el: HTMLElement, err: string) {
     </div>
     <div class="ppanel" role="tabpanel" id="ppanel-lists" aria-labelledby="ptab-lists"${tab === 'lists' ? '' : ' hidden'}>
     <p class="small">Open a list to rank its beaches for the current activity and time, wherever they are.</p>
-    ${lists.length ? `<ul class="list lists">${lists.map((l) => `
-      <li class="list-row" data-id="${l.id}">
-        <button class="list-open"><span class="body"><span class="name">📋 ${esc(l.name)}</span>
-          <span class="meta">${l.beaches.length ? `${l.beaches.length} beach${l.beaches.length === 1 ? '' : 'es'}: ${esc(l.beaches.slice(0, 3).map((x) => x.name).join(', '))}${l.beaches.length > 3 ? '…' : ''}` : 'Empty'}</span></span></button>
-        ${l.beaches.length ? shareBtn(`Share a link to ${l.name}`, 'icon-share list-share', '') : '<span></span>'}
-        <button class="icon-btn list-rename" title="Rename ${esc(l.name)}" aria-label="Rename ${esc(l.name)}">✎</button>
-        <button class="icon-btn list-del" title="Delete ${esc(l.name)}" aria-label="Delete ${esc(l.name)}">✕</button>
-        ${l.beaches.length ? `<details class="list-beaches"><summary>Edit beaches</summary><ul>${l.beaches.map((x) => `
-          <li><span>${esc(x.name)} <span class="small">${esc(x.sub)}</span></span><button class="icon-btn list-rm" data-beach="${esc(x.id)}" aria-label="Remove ${esc(x.name)}" title="Remove from list">✕</button></li>`).join('')}</ul></details>` : ''}
-      </li>`).join('')}</ul>` : '<p class="empty">No lists yet. Open a beach and use <strong>☆ Save</strong> to start one.</p>'}
+    ${lists.length ? `<ul class="list lists">${lists.map((l) => {
+      const c = colors.get(l.id)!, n = l.beaches.length, places = [...new Set(l.beaches.map((x) => x.sub).filter(Boolean))];
+      return `
+      <li class="list-row" data-id="${l.id}" style="--lc:${c}">
+        <button class="list-open" aria-label="Open ${esc(l.name)}: ${n} beach${n === 1 ? '' : 'es'}">
+          ${listBadge(l, c)}
+          <span class="body">
+            <span class="name">${esc(listTitle(l.name))}</span>
+            <span class="meta">${n ? `${n} beach${n === 1 ? '' : 'es'}${places.length ? ` · ${esc(places.slice(0, 2).join(', '))}${places.length > 2 ? ` +${places.length - 2}` : ''}` : ''}` : 'Empty: save beaches to it from any beach'}</span>
+            ${n ? `<span class="lc-beaches">${l.beaches.slice(0, 3).map((x) => `<span class="lc-b">${esc(x.name)}</span>`).join('')}${n > 3 ? `<span class="lc-b more">+${n - 3}</span>` : ''}</span>` : ''}
+          </span>
+          <span class="lc-go" aria-hidden="true">›</span>
+        </button>
+        <div class="lc-foot">
+          ${n ? `<details class="list-beaches"><summary>Edit beaches</summary><ul>${l.beaches.map((x) => `
+            <li><span>${esc(x.name)} <span class="small">${esc(x.sub)}</span></span><button class="icon-btn list-rm" data-beach="${esc(x.id)}" aria-label="Remove ${esc(x.name)}" title="Remove from list">✕</button></li>`).join('')}</ul></details>` : '<span></span>'}
+          <span class="lc-actions">
+            ${n ? shareBtn(`Share a link to ${l.name}`, 'icon-share list-share', '') : ''}
+            <button class="icon-btn list-rename" title="Rename ${esc(l.name)}" aria-label="Rename ${esc(l.name)}">✎</button>
+            <button class="icon-btn list-del" title="Delete ${esc(l.name)}" aria-label="Delete ${esc(l.name)}">✕</button>
+          </span>
+        </div>
+      </li>`; }).join('')}</ul>` : '<p class="empty">No lists yet. Open a beach and use <strong>☆ Save</strong> to start one.</p>'}
     <form class="newlist"><input name="n" placeholder="New list name" aria-label="New list name" maxlength="60" autocomplete="off"/><button class="btn">Create list</button></form>
     </div>
     ${signedIn ? `<details class="prof-acct"${a.error || (a.password && !a.verified) ? ' open' : ''}><summary>⚙️ Account settings</summary>${accountBox()}</details>` : ''}`;
