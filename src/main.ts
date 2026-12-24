@@ -90,7 +90,8 @@ const state = {
   ranked: [] as Ranked[],
   selected: null as string | null,
   list: null as string | null,        // id of the list being ranked, instead of the nearest beaches
-  showLists: false,                   // the panel shows the lists manager
+  showLists: false,                   // the panel shows the profile page (lists, and your ratings & reports)
+  profileTab: 'lists' as 'lists' | 'posts',
   loading: false,
   error: '',
   notice: '',
@@ -1090,12 +1091,39 @@ function wireSave(b: Beach) {
 }
 
 function renderListsView(el: HTMLElement, err: string) {
-  const lists = getLists();
+  const lists = getLists(), a = account(), signedIn = a.status === 'in', tab = state.profileTab;
+  const saved = new Set(lists.flatMap((l) => l.beaches.map((x) => x.id))).size;
+  const stat = (t: 'lists' | 'posts', n: string, label: string, id = '') => `<button type="button" class="pstat" data-tab="${t}"><b${id ? ` id="${id}"` : ''}>${n}</b><span>${label}</span></button>`;
+  const tabBtn = (t: 'lists' | 'posts', label: string, n: string, id = '') =>
+    `<button type="button" role="tab" id="ptab-${t}" aria-controls="ppanel-${t}" aria-selected="${tab === t}" tabindex="${tab === t ? 0 : -1}" data-tab="${t}">${label} <span class="pcount"${id ? ` id="${id}"` : ''}>${n}</span></button>`;
   el.innerHTML = `${err}
     <button class="btn ghost back-lists">← Back</button>
-    <h2>Your lists</h2>
-    ${accountBox()}
-    ${account().status === 'in' ? '<section class="myposts" aria-labelledby="myposts-h"><h3 id="myposts-h">Your ratings &amp; reports</h3><p class="small">Loading…</p></section>' : ''}
+    <section class="prof-head">
+      <div class="prof-who">
+        ${signedIn ? `<span class="prof-av" aria-hidden="true">${esc((a.email ?? '?')[0].toUpperCase())}</span>` : `<span class="prof-av out" aria-hidden="true">${PERSON_SVG}</span>`}
+        <div class="prof-id">
+          <h2>Your profile</h2>
+          ${signedIn ? `<p class="small prof-email" title="${esc(a.email ?? '')}">${esc(a.email ?? 'Signed in')}</p>
+          <p class="small">${a.error ? '<span class="bad">⚠️ Not synced: see Account settings</span>' : '☁️ Lists synced across your devices'}</p>`
+            : '<p class="small">Not signed in · lists are kept in this browser</p>'}
+        </div>
+      </div>
+      <div class="prof-stats">
+        ${stat('lists', String(lists.length), lists.length === 1 ? 'list' : 'lists')}
+        ${stat('lists', String(saved), saved === 1 ? 'saved beach' : 'saved beaches')}
+        ${signedIn ? `${stat('posts', '…', 'ratings', 'ps-r')}${stat('posts', '…', 'reports', 'ps-p')}` : ''}
+      </div>
+    </section>
+    ${signedIn ? '' : accountBox()}
+    <div class="prof-tabs" role="tablist" aria-label="Profile">
+      ${tabBtn('lists', '📋 Lists', String(lists.length))}
+      ${tabBtn('posts', '⭐ Ratings &amp; reports', signedIn ? '…' : '', 'pt-n')}
+    </div>
+    <div class="ppanel" role="tabpanel" id="ppanel-posts" aria-labelledby="ptab-posts"${tab === 'posts' ? '' : ' hidden'}>
+      ${signedIn ? '<section class="myposts"><p class="small">Loading…</p></section>'
+        : '<p class="empty">Sign in above to rate beaches and report conditions. Everything you post shows up here, so you can find and edit it.</p>'}
+    </div>
+    <div class="ppanel" role="tabpanel" id="ppanel-lists" aria-labelledby="ptab-lists"${tab === 'lists' ? '' : ' hidden'}>
     <p class="small">Open a list to rank its beaches for the current activity and time, wherever they are.</p>
     ${lists.length ? `<ul class="list lists">${lists.map((l) => `
       <li class="list-row" data-id="${l.id}">
@@ -1106,8 +1134,23 @@ function renderListsView(el: HTMLElement, err: string) {
         ${l.beaches.length ? `<details class="list-beaches"><summary>Edit beaches</summary><ul>${l.beaches.map((x) => `
           <li><span>${esc(x.name)} <span class="small">${esc(x.sub)}</span></span><button class="icon-btn list-rm" data-beach="${esc(x.id)}" aria-label="Remove ${esc(x.name)}" title="Remove from list">✕</button></li>`).join('')}</ul></details>` : ''}
       </li>`).join('')}</ul>` : '<p class="empty">No lists yet. Open a beach and use <strong>☆ Save</strong> to start one.</p>'}
-    <form class="newlist"><input name="n" placeholder="New list name" aria-label="New list name" maxlength="60" autocomplete="off"/><button class="btn">Create list</button></form>`;
+    <form class="newlist"><input name="n" placeholder="New list name" aria-label="New list name" maxlength="60" autocomplete="off"/><button class="btn">Create list</button></form>
+    </div>
+    ${signedIn ? `<details class="prof-acct"${a.error || (a.password && !a.verified) ? ' open' : ''}><summary>⚙️ Account settings</summary>${accountBox()}</details>` : ''}`;
   el.querySelector<HTMLButtonElement>('.back-lists')!.onclick = () => { state.showLists = false; renderResults(); };
+  // Tabs (and the stat buttons, which jump to their tab). Arrow keys move between tabs.
+  const setTab = (t: 'lists' | 'posts', focus = false) => {
+    state.profileTab = t;
+    el.querySelectorAll<HTMLButtonElement>('.prof-tabs [role=tab]').forEach((b) => { const on = b.dataset.tab === t; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); });
+    el.querySelectorAll<HTMLElement>('.ppanel').forEach((p) => (p.hidden = p.id !== `ppanel-${t}`));
+  };
+  el.querySelectorAll<HTMLButtonElement>('.prof-tabs [role=tab], .pstat').forEach((b) => (b.onclick = () => {
+    setTab(b.dataset.tab as 'lists' | 'posts');
+    if (b.classList.contains('pstat')) el.querySelector('.prof-tabs')!.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }));
+  el.querySelector<HTMLElement>('.prof-tabs')!.onkeydown = (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setTab(state.profileTab === 'lists' ? 'posts' : 'lists', true); }
+  };
   wireAccount(el);
   loadMyPosts(el);
   el.querySelectorAll<HTMLElement>('.list-row').forEach((row) => {
@@ -1158,7 +1201,7 @@ function accountBox(): string {
       <p class="small">Signing out removes your lists from this device; they stay in your account. ${RECAPTCHA_NOTE}</p>
     </section>`;
   return `<section class="acct">
-      <p class="acct-title"><strong>Sync your lists across devices</strong> <span class="small">optional</span></p>
+      <p class="acct-title"><strong>Sign in to sync lists and rate beaches</strong> <span class="small">optional</span></p>
       <button type="button" class="btn acct-google">Continue with Google</button>
       <details class="acct-email"><summary>Use email and password</summary>
         <form class="emailform">
@@ -1177,11 +1220,18 @@ async function loadMyPosts(el: HTMLElement) {
   const box = el.querySelector<HTMLElement>('.myposts');
   if (!box) return;
   let posts: Awaited<ReturnType<typeof myPosts>>;
-  try { posts = await myPosts(); } catch { posts = []; if (box.isConnected) box.querySelector('p')!.textContent = 'Couldn’t load your posts.'; return; }
+  try { posts = await myPosts(); } catch { if (box.isConnected) box.innerHTML = '<p class="small">Couldn’t load your ratings and reports.</p>'; return; }
   if (!box.isConnected) return;
-  const h = box.querySelector('h3')!.outerHTML;
-  if (!posts.length) { box.innerHTML = `${h}<p class="small">Nothing yet. Open a beach and use <strong>★ Rate</strong> to post one.</p>`; return; }
-  box.innerHTML = `${h}<ul class="mp-list">${posts.map((p) => {
+  const ratings = posts.filter((p) => p.review).length, reports = posts.filter((p) => p.report).length;
+  const live = posts.filter((p) => reportIsCurrent(p.report)).length;
+  const put = (id: string, v: string) => { const n = el.querySelector(`#${id}`); if (n) n.textContent = v; };
+  put('ps-r', String(ratings)); put('ps-p', String(reports)); put('pt-n', String(ratings + reports));
+  el.querySelector('#ps-r + span')!.textContent = ratings === 1 ? 'rating' : 'ratings';
+  el.querySelector('#ps-p + span')!.textContent = reports === 1 ? 'report' : 'reports';
+  if (!posts.length) { box.innerHTML = `<p class="empty">Nothing yet. Open a beach and use <strong>★ Rate</strong> to rate it or report conditions.</p>`; return; }
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : w.endsWith('h') ? 'es' : 's'}`;
+  box.innerHTML = `<p class="small mp-sum">${plural(ratings, 'rating')} and ${plural(reports, 'report')} on ${plural(posts.length, 'beach')}${reports ? ` · ${live} report${live === 1 ? '' : 's'} still shown this week` : ''}. Tap one to open the beach and edit it.</p>
+    <ul class="mp-list">${posts.map((p) => {
     const b = state.beaches.find((x) => x.id === p.beach);
     const r = p.report, live = reportIsCurrent(r);
     const bits = r ? [
@@ -1262,7 +1312,8 @@ function syncAccountButton() {
 }
 $('#acct-btn').onclick = () => {
   showListsView();
-  const box = $<HTMLElement>('#results .acct');
+  if (account().status === 'in') return;
+  const box = $<HTMLElement>('#results .acct');   // signed out: point at the sign-in box
   box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   box.classList.remove('flash'); void box.offsetWidth; box.classList.add('flash');
 };
@@ -1838,7 +1889,7 @@ function setCollapsed(c: boolean) {
 }
 $('#panel-toggle').onclick = () => setSheet(sheet === 'split' ? 'map' : 'split');
 $('#sheet-up').onclick = () => setSheet(sheet === 'map' ? 'split' : 'list');
-$('#lists-btn').onclick = () => (state.showLists && sheet !== 'map' ? (state.showLists = false, renderResults()) : showListsView());
+$('#lists-btn').onclick = () => (state.showLists && sheet !== 'map' ? (state.showLists = false, renderResults()) : (state.profileTab = 'lists', showListsView()));
 phone.addEventListener('change', placeToolbar);
 placeToolbar();
 

@@ -215,14 +215,24 @@ export async function myFeedback(beach: string) {
 }
 
 /** The signed-in user's own ratings and reports, for their account page. */
+// Kept for a minute per account (the profile page redraws often); cleared whenever the user posts or removes.
+let postsCache: { uid: string; at: number; p: Promise<import('./firebase.ts').MyPost[]> } | undefined;
 export async function myPosts() {
   await ready();
-  if (acct.status !== 'in') return [];
-  return (await fb()).getMyPosts();
+  const me = uid;
+  if (acct.status !== 'in' || !me) return [];
+  if (!postsCache || postsCache.uid !== me || Date.now() - postsCache.at > 60_000) {
+    const p = fb().then((m) => m.getMyPosts());
+    postsCache = { uid: me, at: Date.now(), p };
+    p.catch(() => { if (postsCache?.p === p) postsCache = undefined; });
+  }
+  return postsCache.p;
 }
+
 
 export async function postFeedback(beach: string, p: { stars?: number; report?: import('./firebase.ts').ReportData; removeReport?: boolean; name?: string }): Promise<string> {
   const err = await run(async (m) => {
+    postsCache = undefined;
     if (p.stars) await m.saveReview(beach, p.stars, p.name);
     if (p.report) await m.saveReport(beach, p.report, p.name);
     else if (p.removeReport) await m.removeFeedback('reports', beach);
@@ -233,7 +243,7 @@ export async function postFeedback(beach: string, p: { stars?: number; report?: 
 
 export async function removeMine(kind: import('./firebase.ts').Kind, beach: string): Promise<string> {
   const err = await run((m) => m.removeFeedback(kind, beach));
-  fbCache.delete(beach);
+  fbCache.delete(beach); postsCache = undefined;
   return err;
 }
 
