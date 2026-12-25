@@ -23,9 +23,11 @@
 }
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; }
+/* The app fills the window; the page itself never scrolls (only the sidebar and dialogs do). */
+html, body { overflow: hidden; }
 #app { height: 100dvh; }
 #app { display: grid; grid-template-columns: minmax(340px, 420px) 1fr; }
-#panel { overflow-y: auto; background: var(--sand); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+#panel { position: relative; overflow-y: auto; background: var(--sand); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
 #map { height: 100%; background: var(--map-bg); }
 
 .brand { padding: 18px 20px 8px; }
