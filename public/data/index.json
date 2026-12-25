@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-22T03:47:41.448Z",
+ "generated": "2026-12-25T00:11:52.600Z",
  "regions": [
   {
    "id": "us",
@@ -9,8 +9,8 @@
     "VG"
    ],
    "file": "beaches/us.json",
-   "count": 4886,
-   "generated": "2026-12-22T03:47:41.448Z",
+   "count": 4889,
+   "generated": "2026-12-25T00:11:52.589Z",
    "bounds": [
     [
      13.38881,
@@ -21,7 +21,85 @@
      145.79045
     ]
    ]
+  },
+  {
+   "id": "ca",
+   "name": "Canada",
+   "countries": [
+    "CA"
+   ],
+   "file": "beaches/ca.json",
+   "count": 1734,
+   "generated": "2026-12-24T23:13:41.761Z",
+   "bounds": [
+    [
+     41.9674,
+     -131.24685
+    ],
+    [
+     62.55774,
+     -52.81237
+    ]
+   ]
+  },
+  {
+   "id": "mx",
+   "name": "Mexico",
+   "countries": [
+    "MX"
+   ],
+   "file": "beaches/mx.json",
+   "count": 496,
+   "generated": "2026-12-25T00:03:53.191Z",
+   "bounds": [
+    [
+     15.66166,
+     -116.88408
+    ],
+    [
+     32.09965,
+     -86.74637
+    ]
+   ]
   }
  ],
- "areas": {}
+ "areas": {
+  "CA-NU": "Nunavut",
+  "CA-BC": "British Columbia",
+  "CA-NT": "Northwest Territories",
+  "CA-YT": "Yukon",
+  "CA-SK": "Saskatchewan",
+  "CA-AB": "Alberta",
+  "CA-ON": "Ontario",
+  "CA-NL": "Newfoundland and Labrador",
+  "CA-NS": "Nova Scotia",
+  "CA-MB": "Manitoba",
+  "CA-QC": "Quebec",
+  "CA-NB": "New Brunswick",
+  "CA-PE": "Prince Edward Island",
+  "CA-": "Canada",
+  "MX-": "Mexico",
+  "MX-OAX": "Oaxaca",
+  "MX-CHP": "Chiapas",
+  "MX-GRO": "Guerrero",
+  "MX-SON": "Sonora",
+  "MX-COL": "Colima",
+  "MX-SIN": "Sinaloa",
+  "MX-BCN": "Baja California",
+  "MX-BCS": "Baja California Sur",
+  "MX-JAL": "Jalisco",
+  "MX-COA": "Coahuila",
+  "MX-TAM": "Tamaulipas",
+  "MX-VER": "Veracruz",
+  "MX-MIC": "Michoacán",
+  "MX-NAY": "Nayarit",
+  "MX-SLP": "San Luis Potosí",
+  "MX-MEX": "State of Mexico",
+  "MX-CMX": "Mexico City",
+  "MX-TAB": "Tabasco",
+  "MX-QUE": "Querétaro",
+  "MX-CAM": "Campeche",
+  "MX-YUC": "Yucatán",
+  "MX-ROO": "Quintana Roo"
+ }
 }
