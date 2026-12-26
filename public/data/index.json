@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-25T00:11:52.600Z",
+ "generated": "2026-12-26T23:55:08.477Z",
  "regions": [
   {
    "id": "us",
@@ -9,8 +9,8 @@
     "VG"
    ],
    "file": "beaches/us.json",
-   "count": 4889,
-   "generated": "2026-12-25T00:11:52.589Z",
+   "count": 4890,
+   "generated": "2026-12-26T23:43:34.307Z",
    "bounds": [
     [
      13.38881,
@@ -23,14 +23,74 @@
    ]
   },
   {
+   "id": "ag",
+   "name": "Antigua and Barbuda",
+   "countries": [
+    "AG"
+   ],
+   "file": "beaches/ag.json",
+   "count": 39,
+   "generated": "2026-12-26T23:46:52.239Z",
+   "bounds": [
+    [
+     17.00474,
+     -61.90239
+    ],
+    [
+     17.16449,
+     -61.67723
+    ]
+   ]
+  },
+  {
+   "id": "bs",
+   "name": "Bahamas",
+   "countries": [
+    "BS"
+   ],
+   "file": "beaches/bs.json",
+   "count": 87,
+   "generated": "2026-12-26T23:44:46.980Z",
+   "bounds": [
+    [
+     21.09892,
+     -79.30243
+    ],
+    [
+     26.59996,
+     -73.63654
+    ]
+   ]
+  },
+  {
+   "id": "bb",
+   "name": "Barbados",
+   "countries": [
+    "BB"
+   ],
+   "file": "beaches/bb.json",
+   "count": 57,
+   "generated": "2026-12-26T23:46:52.812Z",
+   "bounds": [
+    [
+     13.0463,
+     -59.64347
+    ],
+    [
+     13.32934,
+     -59.42189
+    ]
+   ]
+  },
+  {
    "id": "ca",
    "name": "Canada",
    "countries": [
     "CA"
    ],
    "file": "beaches/ca.json",
-   "count": 1734,
-   "generated": "2026-12-24T23:13:41.761Z",
+   "count": 1735,
+   "generated": "2026-12-26T23:43:35.504Z",
    "bounds": [
     [
      41.9674,
@@ -43,6 +103,86 @@
    ]
   },
   {
+   "id": "cu",
+   "name": "Cuba",
+   "countries": [
+    "CU"
+   ],
+   "file": "beaches/cu.json",
+   "count": 264,
+   "generated": "2026-12-26T23:44:46.636Z",
+   "bounds": [
+    [
+     19.88603,
+     -84.93707
+    ],
+    [
+     23.19534,
+     -74.38686
+    ]
+   ]
+  },
+  {
+   "id": "do",
+   "name": "Dominican Republic",
+   "countries": [
+    "DO"
+   ],
+   "file": "beaches/do.json",
+   "count": 148,
+   "generated": "2026-12-26T23:45:16.345Z",
+   "bounds": [
+    [
+     17.91658,
+     -71.73689
+    ],
+    [
+     19.9106,
+     -68.36133
+    ]
+   ]
+  },
+  {
+   "id": "gd",
+   "name": "Grenada",
+   "countries": [
+    "GD"
+   ],
+   "file": "beaches/gd.json",
+   "count": 32,
+   "generated": "2026-12-26T23:46:53.432Z",
+   "bounds": [
+    [
+     11.99986,
+     -61.79166
+    ],
+    [
+     12.52631,
+     -61.42364
+    ]
+   ]
+  },
+  {
+   "id": "jm",
+   "name": "Jamaica",
+   "countries": [
+    "JM"
+   ],
+   "file": "beaches/jm.json",
+   "count": 47,
+   "generated": "2026-12-26T23:46:53.741Z",
+   "bounds": [
+    [
+     17.84779,
+     -78.3431
+    ],
+    [
+     18.52135,
+     -76.31667
+    ]
+   ]
+  },
+  {
    "id": "mx",
    "name": "Mexico",
    "countries": [
@@ -50,7 +190,7 @@
    ],
    "file": "beaches/mx.json",
    "count": 496,
-   "generated": "2026-12-25T00:03:53.191Z",
+   "generated": "2026-12-26T23:43:36.537Z",
    "bounds": [
     [
      15.66166,
@@ -59,6 +199,106 @@
     [
      32.09965,
      -86.74637
+    ]
+   ]
+  },
+  {
+   "id": "kn",
+   "name": "Saint Kitts and Nevis",
+   "countries": [
+    "KN"
+   ],
+   "file": "beaches/kn.json",
+   "count": 13,
+   "generated": "2026-12-26T23:48:29.845Z",
+   "bounds": [
+    [
+     17.11783,
+     -62.71257
+    ],
+    [
+     17.29411,
+     -62.54727
+    ]
+   ]
+  },
+  {
+   "id": "lc",
+   "name": "Saint Lucia",
+   "countries": [
+    "LC"
+   ],
+   "file": "beaches/lc.json",
+   "count": 41,
+   "generated": "2026-12-26T23:49:37.458Z",
+   "bounds": [
+    [
+     13.7273,
+     -61.07837
+    ],
+    [
+     14.10369,
+     -60.88545
+    ]
+   ]
+  },
+  {
+   "id": "vc",
+   "name": "Saint Vincent and the Grenadines",
+   "countries": [
+    "VC"
+   ],
+   "file": "beaches/vc.json",
+   "count": 27,
+   "generated": "2026-12-26T23:52:36.744Z",
+   "bounds": [
+    [
+     12.53565,
+     -61.44832
+    ],
+    [
+     13.36495,
+     -61.1347
+    ]
+   ]
+  },
+  {
+   "id": "tt",
+   "name": "Trinidad and Tobago",
+   "countries": [
+    "TT"
+   ],
+   "file": "beaches/tt.json",
+   "count": 42,
+   "generated": "2026-12-26T23:55:08.477Z",
+   "bounds": [
+    [
+     10.08459,
+     -61.90787
+    ],
+    [
+     11.32975,
+     -60.53201
+    ]
+   ]
+  },
+  {
+   "id": "tc",
+   "name": "Turks and Caicos Islands",
+   "countries": [
+    "TC"
+   ],
+   "file": "beaches/tc.json",
+   "count": 9,
+   "generated": "2026-12-26T23:44:47.926Z",
+   "bounds": [
+    [
+     21.42995,
+     -72.33722
+    ],
+    [
+     21.96159,
+     -71.14626
     ]
    ]
   }
@@ -100,6 +340,71 @@
   "MX-QUE": "Querétaro",
   "MX-CAM": "Campeche",
   "MX-YUC": "Yucatán",
-  "MX-ROO": "Quintana Roo"
+  "MX-ROO": "Quintana Roo",
+  "CU-01": "Pinar del Rio",
+  "CU-99": "Isle of Youth",
+  "CU-04": "Matanzas",
+  "CU-05": "Villa Clara",
+  "CU-16": "Mayabeque",
+  "CU-15": "Artemisa",
+  "CU-03": "Havana",
+  "CU-06": "Cienfuegos",
+  "CU-12": "Granma",
+  "CU-14": "Guantánamo",
+  "CU-13": "Santiago de Cuba",
+  "CU-09": "Camagüey",
+  "CU-08": "Ciego de Avila",
+  "CU-10": "Las Tunas",
+  "CU-07": "Sancti Spiritus",
+  "CU-11": "Holguín",
+  "CU-": "Cuba",
+  "BS-": "Bahamas",
+  "TC-": "Turks and Caicos Islands",
+  "DO-16": "Pedernales",
+  "DO-04": "Barahona",
+  "DO-02": "Azua",
+  "DO-17": "Peravia",
+  "DO-15": "Monte Cristi",
+  "DO-09": "Espaillat",
+  "DO-18": "Puerto Plata",
+  "DO-21": "San Cristóbal",
+  "DO-32": "Santo Domingo",
+  "DO-01": "Distrito Nacional",
+  "DO-08": "El Seibo",
+  "DO-11": "La Altagracia",
+  "DO-23": "San Pedro de Macorís",
+  "DO-12": "La Romana",
+  "DO-14": "María Trinidad Sánchez",
+  "DO-20": "Samaná",
+  "DO-": "Dominican Republic",
+  "AG-": "Antigua and Barbuda",
+  "BB-": "Barbados",
+  "GD-": "Grenada",
+  "JM-": "Jamaica",
+  "KN-K": "Saint Kitts",
+  "KN-N": "Nevis",
+  "KN-": "Saint Kitts and Nevis",
+  "LC-07": "Laborie",
+  "LC-03": "Choiseul",
+  "LC-10": "Soufrière",
+  "LC-12": "Canaries",
+  "LC-08": "Micoud",
+  "LC-11": "Vieux Fort",
+  "LC-01": "Anse La Raye",
+  "LC-02": "Castries",
+  "LC-06": "Gros Islet",
+  "LC-": "Saint Lucia",
+  "VC-": "Saint Vincent and the Grenadines",
+  "TT-MRC": "Mayaro-Rio Claro",
+  "TT-CTT": "Couva-Tabaquite-Talparo",
+  "TT-SIP": "Siparia",
+  "TT-SGE": "Sangre Grande",
+  "TT-PED": "Penal-Debe",
+  "TT-PTF": "Point Fortin",
+  "TT-DMN": "Diego Martin",
+  "TT-SJL": "San Juan-Laventille",
+  "TT-TUP": "Tunapuna-Piarco",
+  "TT-TOB": "Tobago",
+  "TT-": "Trinidad and Tobago"
  }
 }
