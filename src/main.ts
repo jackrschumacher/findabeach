@@ -1800,10 +1800,11 @@ function wireRate(b: Beach, mine: Mine) {
       parkInput.focus(); return say('Parking: enter a whole number up to 2,000, tick “No parking”, or leave it blank.');
     }
     const daysAgo = day;
-    if (act && !scale.act) return say(`Rate how it was for ${actOf(act).label.toLowerCase()}, or tap ${actOf(act).label} again to skip it.`);
+    // Every section is optional: anything left blank is skipped. An activity counts only with its rating.
+    const actUsed = act && scale.act ? act : undefined;
     const report = { ...Object.fromEntries(SCALES.filter((sc) => scale[sc.id]).map((sc) => [sc.id, scale[sc.id]])), ...(parking !== undefined ? { parking } : {}), tags, daysAgo,
-      ...(act && scale.act ? { act, actRate: scale.act } : {}) };
-    const hasReport = !!(SCALES.some((sc) => scale[sc.id]) || parking !== undefined || tags.length || (act && scale.act));
+      ...(actUsed ? { act: actUsed, actRate: scale.act } : {}) };
+    const hasReport = !!(SCALES.some((sc) => scale[sc.id]) || parking !== undefined || tags.length || actUsed);
     if (!stars && !hasReport && !reportWas) return say('Pick a star rating or describe today’s conditions.');
     if (!as) return say('Choose whether to show your name or post anonymously.');
     if (as === 'name' && !name) { nameInput.focus(); return say('Enter a name to show, or choose Anonymous.'); }
@@ -1815,7 +1816,7 @@ function wireRate(b: Beach, mine: Mine) {
       stars: stars && (stars !== mine.review?.stars || !sameName(mine.review)) ? stars : undefined,
       // An older-format report (no day) is always re-saved, which moves it to that day's key.
       report: hasReport && (!reportWas || !reportWas.day || SCALES.some((sc) => (scale[sc.id] || undefined) !== reportWas[sc.id]) || parking !== reportWas.parking
-        || tags.join() !== reportWas.tags.join() || (act ?? undefined) !== reportWas.act || (scale.act || undefined) !== reportWas.actRate || !sameName(reportWas)) ? report : undefined,
+        || tags.join() !== reportWas.tags.join() || actUsed !== reportWas.act || (actUsed ? scale.act : undefined) !== reportWas.actRate || !sameName(reportWas)) ? report : undefined,
       replace: reportWas && !reportWas.day ? reportWas.key : undefined,
       removeReport: !hasReport && reportWas ? reportWas.key : undefined,
       name: shown,
