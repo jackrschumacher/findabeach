@@ -37,17 +37,10 @@ const SEARCH_SVG = `<svg class="mag" viewBox="0 0 24 24" aria-hidden="true"><cir
 const SEARCH_COUNTRIES = new Set(['US', 'PR', 'VI', 'GU', 'MP', 'AS', 'UM', 'VG']);
 /** Regions in the beach data (from public/data/index.json). */
 let regions: RegionInfo[] = [];
-/** "U.S. & territories, Canada & Mexico": the regions covered, for headings. */
-function coverageShort(): string {
-  const names = regions.map((r) => (r.id === 'us' ? 'U.S. & territories' : r.name));
-  if (!names.length || (names.length === 1 && regions[0].id === 'us')) return 'United States &amp; territories';
-  return esc(names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`);
-}
-/** The regions covered, in a sentence. */
-function coverageLong(): string {
-  const parts = regions.map((r) => (r.id === 'us' ? 'the 50 states, Puerto Rico, the U.S. Virgin Islands, Guam, the Northern Mariana Islands, American Samoa and the British Virgin Islands' : r.name));
-  if (!parts.length) return 'the 50 states, Puerto Rico, the U.S. Virgin Islands, Guam, the Northern Mariana Islands, American Samoa and the British Virgin Islands';
-  return esc(parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join('; ')}; and ${parts[parts.length - 1]}`);
+/** Where the beaches are, in a few words (not a list of every country). */
+function coverageText(): string {
+  const cc = new Set(regions.flatMap((r) => r.countries));
+  return regions.length > 1 ? `in ${cc.size} countries and territories` : 'across the U.S. and its territories';
 }
 const SWIM_GUIDE = { label: 'Swim Guide', url: 'https://www.theswimguide.org/' };
 
@@ -130,9 +123,8 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 document.querySelector('#app')!.innerHTML = `
   <aside id="panel">
     <header id="brand" class="brand">
-      <h1><span class="logo">${UMBRELLA_SVG}</span> Find a Beach
+      <h1><span class="logo">${UMBRELLA_SVG}</span> Find a Beach ${VERSION_LINK}
         <button id="acct-btn" class="acct-btn" type="button"></button></h1>
-      <p class="sub"><span id="coverage">United States &amp; territories</span> · ${VERSION_LINK}</p>
     </header>
     <section class="settings row">
       <label class="when">When <select id="when"></select></label>
@@ -1051,7 +1043,7 @@ function renderResults(loadingText?: string) {
     const n = state.beaches.length;
     const lists = getLists(), colors = listColors(lists);
     el.innerHTML = `${err}${lists.length ? `<h3 class="saved-h">Your lists</h3><div class="chips listchips">${lists.map((l) => `<button class="chip lchip" data-list="${l.id}" style="--lc:${colors.get(l.id)}">${listBadge(l, colors.get(l.id)!, 'sm')}<span>${esc(listTitle(l.name))}</span> <span class="small">${l.beaches.length}</span></button>`).join('')}</div>` : ''}<div class="empty"><p>Search for a place, use your location, or click the map to rank the ${NEAREST} nearest beaches for your activity, using live wind, wave, tide and alert data.</p>
-      <p class="small">${n ? `${n.toLocaleString()} named beaches` : 'Beaches'} across ${coverageLong()}. Coral dots are sea beaches, blue dots lake and river beaches.</p></div>`;
+      <p class="small">${n ? `${n.toLocaleString()} named beaches` : 'Beaches'} ${coverageText()}. Coral dots are sea beaches, blue dots lake and river beaches.</p></div>`;
     el.querySelectorAll<HTMLButtonElement>('.listchips .chip').forEach((c) => (c.onclick = () => openList(c.dataset.list!)));
     return;
   }
@@ -2123,7 +2115,6 @@ $('#locate').onclick = () => {
       if (r.id !== 'us' && !JUMPS.some((j) => j.label === r.name)) JUMPS.push({ label: r.name, bounds: r.bounds });
     }
     document.querySelector<HTMLSelectElement>('.jump select')!.innerHTML = jumpOptions();
-    $('#coverage').innerHTML = coverageShort();
     const files: BeachFile[] = await Promise.all(regions.map(async (r) => (await fetch(`${data}${r.file}`)).json()));
     state.beaches = files.flatMap((f) => f.beaches);
     dataGenerated = index.generated;

@@ -38,6 +38,8 @@ html, body { overflow: hidden; }
 .ver { font: 500 0.72rem ui-monospace, monospace; color: var(--muted); background: var(--sand-2); border-radius: 4px; padding: 1px 5px; text-decoration: none; }
 .ver:hover { color: var(--ink); }
 .foot .ver { background: none; padding: 0; text-decoration: underline; }
+.brand h1 .ver { align-self: center; margin-left: 2px; letter-spacing: 0; white-space: nowrap; }
+.brand.floating h1 .ver { display: none; }
 .sub { margin: 2px 0 0; color: var(--muted); font-size: 0.88rem; }
 
 .settings { padding: 6px 20px 14px; border-bottom: 1px solid var(--line); }
@@ -766,3 +768,14 @@ div.card .ic .ic-i { font-size: 0.9rem; }
 .actpick .chip[aria-pressed='true'] { background: var(--sea); border-color: var(--sea); color: var(--surface); }
 @media (max-width: 760px) { .act-row { grid-template-columns: 1fr; gap: 4px; } }
 .scale[hidden] { display: none; }
+
+/* About › Beach stats: each country's breakdown collapses to its summary line. */
+.sdet { border-bottom: 1px solid var(--line); }
+.sdet > summary { display: flex; align-items: center; gap: 8px; padding: 10px 2px; cursor: pointer; list-style: none; }
+.sdet > summary::-webkit-details-marker { display: none; }
+.sdet > summary::before { content: ''; flex: none; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform 0.15s; }
+.sdet[open] > summary::before { transform: rotate(45deg); }
+.sdet > summary h4 { margin: 0; }
+.sdet > summary:hover h4 { color: var(--sea); }
+.sdet > summary:focus-visible { outline: 2px solid var(--sea); outline-offset: 2px; border-radius: 6px; }
+.sdet > .stable { margin-bottom: 12px; }

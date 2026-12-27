@@ -31,7 +31,7 @@ export function aboutHtml(a: AboutInput): string {
     <nav class="about-nav" aria-label="On this page">
       <a href="#about-scoring">Scoring</a><a href="#about-stats">Beach stats</a><a href="#about-visitors">Visitor ratings</a><a href="#about-data">Data &amp; credits</a><a href="#about-source">Source code</a>
     </nav>
-    <p>Find a Beach ranks nearby beaches for swimming, snorkeling, surfing or relaxing, using live weather, wave, tide and safety-alert data. It covers ${coverage(a.regions)}. It’s free, non-commercial and runs entirely in your browser.</p>
+    <p>Find a Beach ranks nearby beaches for swimming, snorkeling, surfing or relaxing, using live weather, wave, tide and safety-alert data. It covers ${coverage(a.regions)}; see ${'<a href="#about-stats">Beach stats</a>'} for the breakdown. It’s free, non-commercial and runs entirely in your browser.</p>
     <p class="about-warn"><strong>⚠️ Not a substitute for lifeguards or posted flags.</strong> Conditions are forecasts and can be wrong, especially close to shore. When in doubt, don’t go out.</p>
     ${scoring(a)}
     ${stats(a)}
@@ -129,11 +129,10 @@ function scoring(a: AboutInput): string {
     <div class="about-acts">${activities}</div>`;
 }
 
-/** The regions covered, in a sentence. */
+/** Where the beaches are, briefly: the per-country breakdown is in the stats. */
 function coverage(regions: RegionInfo[]): string {
-  const us = 'the 50 states, DC, the U.S. territories and the British Virgin Islands';
-  const parts = regions.length ? regions.map((r) => (r.id === 'us' ? us : esc(r.name))) : [us];
-  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join('; ')}; and ${parts[parts.length - 1]}`;
+  const cc = new Set(regions.flatMap((r) => r.countries));
+  return regions.length > 1 ? `beaches in ${cc.size} countries and territories` : 'the 50 states, DC, the U.S. territories and the British Virgin Islands';
 }
 
 // ---------- stats ----------
@@ -157,11 +156,12 @@ function stats(a: AboutInput): string {
     const list = codes.filter((c) => by.has(c)).sort((x, y) => by.get(y)!.n - by.get(x)!.n || name(x).localeCompare(name(y)));
     if (!list.length) return '';
     const total = list.reduce((t, c) => t + by.get(c)!.n, 0);
-    return `<h4>${title} <span class="small">· ${total.toLocaleString()} beach${total === 1 ? '' : 'es'}${list.length > 1 ? ` in ${list.length}` : ''}</span></h4>
+    // Collapsed by default: the summary line gives the total, the table the breakdown.
+    return `<details class="sdet"><summary><h4>${title} <span class="small">· ${total.toLocaleString()} beach${total === 1 ? '' : 'es'}${list.length > 1 ? ` in ${list.length}` : ''}</span></h4></summary>
       <table class="stable"><thead><tr><th>Name</th><th class="num">Beaches</th><th class="num" title="Sea beaches">🏖️</th><th class="num" title="Lake and river beaches">🏞️</th><th class="abar-h" aria-hidden="true"></th></tr></thead><tbody>
       ${list.map((c) => { const s = by.get(c)!; return `<tr><td>${esc(name(c))}</td><td class="num">${s.n.toLocaleString()}</td><td class="num">${s.sea.toLocaleString()}</td><td class="num">${s.lake.toLocaleString()}</td>
         <td class="abar" aria-hidden="true"><span class="sea" style="width:${(100 * s.sea) / max}%"></span><span class="lake" style="width:${(100 * s.lake) / max}%"></span></td></tr>`; }).join('')}
-      </tbody></table>`;
+      </tbody></table></details>`;
   };
   const states = Object.keys(AREAS).filter((c) => !TERRITORIES.includes(c) && !OUTSIDE_US.includes(c) && countryOf(c) === 'US');
   const covered = [...by.keys()].filter((c) => AREAS[c] && !c.endsWith('-')).length;
