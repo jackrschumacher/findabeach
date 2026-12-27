@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-26T23:55:08.477Z",
+ "generated": "2026-12-27T02:50:03.494Z",
  "regions": [
   {
    "id": "us",
@@ -103,6 +103,26 @@
    ]
   },
   {
+   "id": "ky",
+   "name": "Cayman Islands",
+   "countries": [
+    "KY"
+   ],
+   "file": "beaches/ky.json",
+   "count": 17,
+   "generated": "2026-12-27T02:50:03.177Z",
+   "bounds": [
+    [
+     19.26412,
+     -81.41715
+    ],
+    [
+     19.75538,
+     -79.73567
+    ]
+   ]
+  },
+  {
    "id": "cu",
    "name": "Cuba",
    "countries": [
@@ -119,6 +139,26 @@
     [
      23.19534,
      -74.38686
+    ]
+   ]
+  },
+  {
+   "id": "dm",
+   "name": "Dominica",
+   "countries": [
+    "DM"
+   ],
+   "file": "beaches/dm.json",
+   "count": 14,
+   "generated": "2026-12-27T02:50:02.876Z",
+   "bounds": [
+    [
+     15.23288,
+     -61.46428
+    ],
+    [
+     15.60937,
+     -61.25217
     ]
    ]
   },
@@ -143,6 +183,26 @@
    ]
   },
   {
+   "id": "fr",
+   "name": "France",
+   "countries": [
+    "FR"
+   ],
+   "file": "beaches/fr.json",
+   "count": 3102,
+   "generated": "2026-12-27T02:50:02.563Z",
+   "bounds": [
+    [
+     -22.51838,
+     -149.85022
+    ],
+    [
+     50.7754,
+     167.44123
+    ]
+   ]
+  },
+  {
    "id": "gd",
    "name": "Grenada",
    "countries": [
@@ -159,6 +219,26 @@
     [
      12.52631,
      -61.42364
+    ]
+   ]
+  },
+  {
+   "id": "ht",
+   "name": "Haiti",
+   "countries": [
+    "HT"
+   ],
+   "file": "beaches/ht.json",
+   "count": 37,
+   "generated": "2026-12-27T02:50:03.494Z",
+   "bounds": [
+    [
+     18.05831,
+     -73.77259
+    ],
+    [
+     19.83922,
+     -71.8265
     ]
    ]
   },
@@ -199,6 +279,26 @@
     [
      32.09965,
      -86.74637
+    ]
+   ]
+  },
+  {
+   "id": "ms",
+   "name": "Montserrat",
+   "countries": [
+    "MS"
+   ],
+   "file": "beaches/ms.json",
+   "count": 8,
+   "generated": "2026-12-27T02:42:45.307Z",
+   "bounds": [
+    [
+     16.72616,
+     -62.23748
+    ],
+    [
+     16.81006,
+     -62.18109
     ]
    ]
   },
@@ -405,6 +505,40 @@
   "TT-SJL": "San Juan-Laventille",
   "TT-TUP": "Tunapuna-Piarco",
   "TT-TOB": "Tobago",
-  "TT-": "Trinidad and Tobago"
+  "TT-": "Trinidad and Tobago",
+  "MS-": "Montserrat",
+  "FR-": "France",
+  "FR-GF": "French Guiana",
+  "FR-972": "Martinique",
+  "FR-971": "Guadeloupe",
+  "FR-NAQ": "Nouvelle-Aquitaine",
+  "FR-OCC": "Occitania",
+  "FR-PDL": "Pays de la Loire",
+  "FR-BRE": "Brittany",
+  "FR-NOR": "Normandy",
+  "FR-976": "Mayotte",
+  "FR-RE": "Réunion",
+  "FR-PAC": "Provence-Alpes-Côte d'Azur",
+  "FR-20R": "Corsica",
+  "FR-CVL": "Centre-Val de Loire",
+  "FR-ARA": "Auvergne-Rhône-Alpes",
+  "FR-BFC": "Bourgogne – Franche-Comté",
+  "FR-IDF": "Ile-de-France",
+  "FR-HDF": "Hauts-de-France",
+  "FR-GES": "Great East",
+  "DM-03": "Saint David Parish",
+  "DM-10": "Saint Paul Parish",
+  "DM-05": "Saint John Parish",
+  "DM-06": "Saint Joseph Parish",
+  "DM-02": "Saint Andrew Parish",
+  "DM-": "Dominica",
+  "KY-": "Cayman Islands",
+  "HT-SD": "Sud Department",
+  "HT-OU": "Département de l'Ouest",
+  "HT-SE": "Département du Sud-Est",
+  "HT-AR": "Artibonite Department",
+  "HT-ND": "Département du Nord",
+  "HT-NE": "Nord-Est Department",
+  "HT-": "Haiti"
  }
 }
