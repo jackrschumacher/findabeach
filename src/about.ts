@@ -156,12 +156,11 @@ function stats(a: AboutInput): string {
     const list = codes.filter((c) => by.has(c)).sort((x, y) => by.get(y)!.n - by.get(x)!.n || name(x).localeCompare(name(y)));
     if (!list.length) return '';
     const total = list.reduce((t, c) => t + by.get(c)!.n, 0);
-    // Collapsed by default: the summary line gives the total, the table the breakdown.
-    return `<details class="sdet"><summary><h4>${title} <span class="small">· ${total.toLocaleString()} beach${total === 1 ? '' : 'es'}${list.length > 1 ? ` in ${list.length}` : ''}</span></h4></summary>
+    return `<h4>${title} <span class="small">· ${total.toLocaleString()} beach${total === 1 ? '' : 'es'}${list.length > 1 ? ` in ${list.length}` : ''}</span></h4>
       <table class="stable"><thead><tr><th>Name</th><th class="num">Beaches</th><th class="num" title="Sea beaches">🏖️</th><th class="num" title="Lake and river beaches">🏞️</th><th class="abar-h" aria-hidden="true"></th></tr></thead><tbody>
       ${list.map((c) => { const s = by.get(c)!; return `<tr><td>${esc(name(c))}</td><td class="num">${s.n.toLocaleString()}</td><td class="num">${s.sea.toLocaleString()}</td><td class="num">${s.lake.toLocaleString()}</td>
         <td class="abar" aria-hidden="true"><span class="sea" style="width:${(100 * s.sea) / max}%"></span><span class="lake" style="width:${(100 * s.lake) / max}%"></span></td></tr>`; }).join('')}
-      </tbody></table></details>`;
+      </tbody></table>`;
   };
   const states = Object.keys(AREAS).filter((c) => !TERRITORIES.includes(c) && !OUTSIDE_US.includes(c) && countryOf(c) === 'US');
   const covered = [...by.keys()].filter((c) => AREAS[c] && !c.endsWith('-')).length;
@@ -184,13 +183,16 @@ function stats(a: AboutInput): string {
       <div class="stat"><span class="sv">${pct(bs.filter((b) => b.lifeguard !== undefined).length)}</span><span class="sl">🛟 with lifeguard info in OSM</span></div>
     </div>
     <p class="small">Only beaches with a name in OpenStreetMap are included.${generated ? ` Beach list built ${generated.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}.` : ''} Missing a beach? Add or name it in ${ext('https://www.openstreetmap.org/', 'OpenStreetMap')} and it’ll appear after a future rebuild.</p>
+    <details class="sbreak">
+    <summary><span class="sb-t">Breakdown by country, state and province <span class="small">${countries} ${countries === 1 ? 'country' : 'countries'} · ${covered} areas</span></span></summary>
     <p class="legend small"><span class="sea"></span> sea beaches <span class="lake"></span> lake and river beaches</p>
     ${table('States and DC', states)}
     ${table('U.S. territories', TERRITORIES)}
     ${table('Outside the U.S.', OUTSIDE_US)}
     ${others.map(({ c, codes }) => table(esc(countryName(c)), codes)).join('')}
     ${table('Other', [...by.keys()].filter((c) => !AREAS[c] && countryOf(c) === 'US' && c !== 'US'))}
-    ${table('Unassigned', by.has('US') ? ['US'] : [])}`;
+    ${table('Unassigned', by.has('US') ? ['US'] : [])}
+    </details>`;
 }
 
 // ---------- data, credits, source ----------

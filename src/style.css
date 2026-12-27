@@ -769,13 +769,15 @@ div.card .ic .ic-i { font-size: 0.9rem; }
 @media (max-width: 760px) { .act-row { grid-template-columns: 1fr; gap: 4px; } }
 .scale[hidden] { display: none; }
 
-/* About › Beach stats: each country's breakdown collapses to its summary line. */
-.sdet { border-bottom: 1px solid var(--line); }
-.sdet > summary { display: flex; align-items: center; gap: 8px; padding: 10px 2px; cursor: pointer; list-style: none; }
-.sdet > summary::-webkit-details-marker { display: none; }
-.sdet > summary::before { content: ''; flex: none; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform 0.15s; }
-.sdet[open] > summary::before { transform: rotate(45deg); }
-.sdet > summary h4 { margin: 0; }
-.sdet > summary:hover h4 { color: var(--sea); }
-.sdet > summary:focus-visible { outline: 2px solid var(--sea); outline-offset: 2px; border-radius: 6px; }
-.sdet > .stable { margin-bottom: 12px; }
+/* About › Beach stats: the per-country breakdown sits behind one expander, closed by default. */
+.sbreak { margin-top: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.sbreak > summary { display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; list-style: none; font-weight: 600; }
+.sbreak > summary::-webkit-details-marker { display: none; }
+.sbreak > summary::before { content: ''; flex: none; width: 7px; height: 7px; margin-right: 2px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform 0.15s; }
+.sbreak[open] > summary::before { transform: rotate(45deg); }
+.sbreak > summary .sb-t { flex: 1; min-width: 0; }
+.sbreak > summary .small { font-weight: 400; margin-left: 4px; white-space: nowrap; }
+.sbreak > summary:hover { color: var(--sea); }
+.sbreak > summary:focus-visible { outline: 2px solid var(--sea); outline-offset: 2px; }
+.sbreak[open] { padding: 0 14px 14px; }
+.sbreak[open] > summary { margin: 0 -14px; }
