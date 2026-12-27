@@ -17,7 +17,10 @@ const REPO_URL = 'https://github.com/jackrschumacher/findabeach';
 const VERSION_URL = __APP_TAGGED__
   ? `${REPO_URL}/releases/tag/${encodeURIComponent(__APP_VERSION__)}`
   : __APP_COMMIT__ ? `${REPO_URL}/commit/${__APP_COMMIT__}` : REPO_URL;
-const VERSION_LINK = `<a class="ver" href="${VERSION_URL}" target="_blank" rel="noopener" title="Built from commit ${__APP_COMMIT__ || 'unknown'}">${__APP_VERSION__}</a>`;
+const VERSION_TITLE = __APP_AHEAD__
+  ? `${__APP_AHEAD__} commit${__APP_AHEAD__ === 1 ? '' : 's'} after ${__APP_VERSION__} (built from ${__APP_COMMIT__})`
+  : `Built from commit ${__APP_COMMIT__ || 'unknown'}`;
+const VERSION_LINK = `<a class="ver" href="${VERSION_URL}" target="_blank" rel="noopener" title="${VERSION_TITLE}">${__APP_VERSION__}</a>`;
 
 /** Striped beach umbrella over a patch of sand, with a white halo so it reads on any tile. */
 const UMBRELLA_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true">
