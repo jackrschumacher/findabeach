@@ -2113,6 +2113,8 @@ $('#locate').onclick = () => {
     for (const r of regions) {
       r.countries.forEach((c) => SEARCH_COUNTRIES.add(c));
       if (r.id !== 'us' && !JUMPS.some((j) => j.label === r.name)) JUMPS.push({ label: r.name, bounds: r.bounds });
+      // Overseas parts follow their country: "Aruba (Netherlands)".
+      for (const j of r.jumps ?? []) JUMPS.push({ label: `${j.label} (${r.name})`, bounds: j.bounds });
     }
     document.querySelector<HTMLSelectElement>('.jump select')!.innerHTML = jumpOptions();
     const files: BeachFile[] = await Promise.all(regions.map(async (r) => (await fetch(`${data}${r.file}`)).json()));

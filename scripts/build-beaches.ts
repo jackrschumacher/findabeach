@@ -161,7 +161,10 @@ function reusable(id: string, lat: number, lon: number, name: string): Derived |
 
 // ---------- 1. beaches ----------
 interface Raw { id: string; name: string; lat: number; lon: number; tags: Record<string, string> }
-interface Fetched { raw: Raw[]; name: string; countries: string[]; areaOf: Map<string, string>; areaNames: Record<string, string> }
+interface Fetched {
+  raw: Raw[]; name: string; countries: string[]; areaOf: Map<string, string>; areaNames: Record<string, string>;
+  parts?: Set<string>;   // overseas parts (Aruba, Guadeloupe…): own Jump to entries, left out of the country's bounds
+}
 
 function toRaw(elements: any[]): Raw[] {
   const seen = new Set<string>(), raw: Raw[] = [];
@@ -189,26 +192,66 @@ async function fetchUS(): Promise<Fetched> {
  * A country: its named beaches, then for each ISO 3166-2 subdivision (admin_level 4) the ids of the
  * beaches inside it. In the output each subdivision's area element comes just before its ids.
  */
+// Subdivisions, applied from least to most specific (a later match overrides an earlier one):
+//   1. overseas parts at admin_level 3 with a code of the country (NL-AW Aruba, FR-971 Guadeloupe, FR-MF Saint Martin),
+//   2. for countries with such parts, areas inside it coded as another country (BQ-BO Bonaire, in the Netherlands),
+//   3. provinces and states at admin_level 4 (CA-ON, FR-BRE).
+// Steps 2 and 3 never relabel a beach already in an overseas part.
+interface Group { code: string; name: string; level: string; iso1?: string; ids: string[] }
+/** Areas and the beach ids inside each, from foreach(...){ out tags; ...; out ids; } output. */
+function groups(els: any[]): Group[] {
+  const out: Group[] = [];
+  for (const e of els) {
+    if (e.type === 'area') {
+      const code = e.tags?.['ISO3166-2'];
+      out.push({ code, name: e.tags?.['name:en'] ?? e.tags?.name ?? code, level: e.tags?.admin_level, iso1: e.tags?.['ISO3166-1'], ids: [] });
+    } else if (!e.tags && out.length) out[out.length - 1].ids.push(e.type[0] + e.id);
+  }
+  return out.filter((g) => g.code && g.ids.length);
+}
+
 async function fetchCountry(cc: string): Promise<Fetched> {
+  const each = (set: string) => `foreach.${set}->.s(.s out tags;nwr["natural"="beach"]["name"](area.s);out ids;);`;
   const osm = await overpass(
     `[out:json][timeout:900];area["ISO3166-1"="${cc}"][admin_level=2]->.c;.c out tags;` +
     `nwr["natural"="beach"]["name"](area.c);out center tags;` +
-    `rel["boundary"="administrative"]["admin_level"="4"]["ISO3166-2"~"^${cc}-"];map_to_area->.subs;` +
-    `foreach.subs->.s(.s out tags;nwr["natural"="beach"]["name"](area.s);out ids;);`,
+    `rel["boundary"="administrative"]["admin_level"~"^[34]$"]["ISO3166-2"~"^${cc}-"];map_to_area->.subs;${each('subs')}`,
   );
   const els = osm.elements as any[];
-  const country = els.find((e) => e.type === 'area' && e.tags?.['ISO3166-1'] === cc);
+  const country = els.find((e) => e.type === 'area' && e.tags?.['ISO3166-1'] === cc && e.tags?.admin_level === '2');
   if (!country) throw new Error(`No country with ISO 3166-1 code ${cc} in OSM`);
   const name = country.tags['name:en'] ?? country.tags.name ?? cc;
-  const areaOf = new Map<string, string>(), areaNames: Record<string, string> = { [`${cc}-`]: name };
-  let sub: string | null = null;
-  const beaches: any[] = [];
-  for (const e of els) {
-    if (e.type === 'area') { sub = e.tags?.['ISO3166-2'] ?? null; if (sub) areaNames[sub] = e.tags['name:en'] ?? e.tags.name ?? sub; continue; }
-    if (e.tags) beaches.push(e);               // the country-wide list, with tags
-    else if (sub) areaOf.set(e.type[0] + e.id, sub);
+  const beaches = els.filter((e) => e.type !== 'area' && e.tags);   // the country-wide list, with tags
+  const own = groups(els.filter((e) => e !== country));
+  const overseas = own.filter((g) => g.level === '3');
+  // Step 2, only for countries with overseas parts. Neighbours' provinces touching the border match too;
+  // they're dropped below because most of their beaches aren't this country's.
+  let foreign: Group[] = [];
+  if (overseas.length) {
+    const more = await overpass(
+      `[out:json][timeout:900];area["ISO3166-1"="${cc}"][admin_level=2]->.c;` +
+      `rel(area.c)["boundary"="administrative"]["admin_level"~"^[4-8]$"]["ISO3166-2"~"^[A-Z]{2}-"]["ISO3166-2"!~"^${cc}-"];map_to_area->.far;${each('far')}`,
+    );
+    foreign = groups(more.elements as any[]);
   }
-  return { raw: toRaw(beaches), name, countries: [cc], areaOf, areaNames };
+  const mine = new Set(beaches.map((e) => e.type[0] + e.id));
+  // Keep only areas lying inside this country (Bonaire's beaches are all Dutch; Lower Saxony's mostly aren't).
+  foreign = foreign.filter((g) => g.ids.filter((id) => mine.has(id)).length >= 0.9 * g.ids.length);
+  const areaOf = new Map<string, string>(), areaNames: Record<string, string> = { [`${cc}-`]: name };
+  const parts = new Set<string>(), countries = new Set([cc]);
+  for (const g of [...overseas, ...foreign, ...own.filter((x) => x.level === '4')]) {
+    // An overseas part keeps its own code: its regions (FR-RE in Réunion) or districts (WF-AL) don't split it up.
+    const ids = g.ids.filter((id) => mine.has(id) && !(g.level !== '3' && parts.has(areaOf.get(id) ?? '')));
+    if (!ids.length) continue;
+    for (const id of ids) areaOf.set(id, g.code);
+    areaNames[g.code] = g.name;
+    if (g.level === '3' || !g.code.startsWith(`${cc}-`)) parts.add(g.code);
+  }
+  // A part re-labelled by a province (Guadeloupe is FR-971 at both levels) stays a part; one fully overridden doesn't.
+  const used = new Set(areaOf.values());
+  for (const k of [...parts]) if (!used.has(k)) parts.delete(k);
+  for (const g of [...overseas, ...foreign]) if (parts.has(g.code)) countries.add(g.iso1 ?? g.code.split('-')[0]);
+  return { raw: toRaw(beaches), name, countries: [...countries], areaOf, areaNames, parts };
 }
 
 type Seg = { a: [number, number]; b: [number, number]; brg: number };
@@ -294,7 +337,7 @@ async function buildRegion(region: string): Promise<RegionInfo & { areas: Record
 
   // Outside the U.S. the subdivision comes fresh from OSM every run. Beaches still without an area
   // (in the water past the boundary, or no zone nearby): borrow the nearest known one's.
-  const inRegion = (area: string) => (isUS ? !!area && !area.includes('-') : area.startsWith(`${cc}-`) && area.length > cc.length + 1);
+  const inRegion = (area: string) => (isUS ? !!area && !area.includes('-') : area !== `${cc}-` && area in f.areaNames);
   for (const r of raw) { const sub = f.areaOf.get(r.id); if (sub) reusable(r.id, r.lat, r.lon, r.name)!.area = sub; }
   const known = raw.map((r) => reusable(r.id, r.lat, r.lon, r.name)!).filter((d) => inRegion(d.area));
   for (const r of raw) {
@@ -377,13 +420,25 @@ async function buildRegion(region: string): Promise<RegionInfo & { areas: Record
   console.log(`  lake/river: ${merged.filter((b) => b.inland).length}${isUS ? `, no NWS zone: ${merged.filter((b) => !b.zone).length}` : ''}`);
 
   // Bounds for the Jump to menu: the middle 99% of beaches, so a stray far-off island doesn't stretch it.
+  // Overseas parts (Aruba, Guadeloupe…) get their own entries and are left out of the country's box.
+  type Box = [[number, number], [number, number]];
   const q = (xs: number[], p: number) => xs[Math.min(xs.length - 1, Math.max(0, Math.round(p * (xs.length - 1))))];
-  const lats = merged.map((b) => b.lat).sort((a, b) => a - b), lons = merged.map((b) => b.lon).sort((a, b) => a - b);
+  const box = (bs: Beach[], trim: number, pad = 0): Box => {
+    const lats = bs.map((b) => b.lat).sort((a, b) => a - b), lons = bs.map((b) => b.lon).sort((a, b) => a - b);
+    const r = (x: number) => +x.toFixed(4);
+    return [[r(q(lats, trim) - pad), r(q(lons, trim) - pad)], [r(q(lats, 1 - trim) + pad), r(q(lons, 1 - trim) + pad)]];
+  };
+  const parts = f.parts ?? new Set<string>();
+  const home = merged.filter((b) => !parts.has(b.area));
+  const jumps = [...parts].filter((k) => byArea.has(k)).map((k) => ({ label: f.areaNames[k] ?? k, bounds: box(merged.filter((b) => b.area === k), 0, 0.05) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  if (jumps.length) console.log(`  overseas parts: ${[...parts].filter((k) => byArea.has(k)).map((k) => `${f.areaNames[k] ?? k} ${byArea.get(k)}`).join(', ')}`);
   for (const k of Object.keys(f.areaNames)) if (k !== `${cc}-` && !byArea.has(k)) delete f.areaNames[k];
   if (!byArea.has(`${cc}-`)) delete f.areaNames[`${cc}-`];
   return {
     id: region, name: f.name, countries: f.countries, file: fileOf(region), count: merged.length, generated,
-    bounds: [[q(lats, 0.005), q(lons, 0.005)], [q(lats, 0.995), q(lons, 0.995)]],
+    bounds: box(home.length ? home : merged, 0.005),
+    ...(jumps.length ? { jumps } : {}),
     areas: { ...f.areaNames, ...(isUS ? {} : { [`${cc}-`]: f.name }) },
   };
 }
@@ -394,8 +449,11 @@ for (const region of REGIONS) {
   try {
     const info = await buildRegion(region);
     const { areas, ...entry } = info;
+    // Drop this region's old area names: its own code, and overseas codes (BQ- in the Netherlands).
+    const was = index.regions.find((r) => r.id === region);
+    const prefixes = [...new Set([region.toUpperCase(), ...(region === 'us' ? [] : [...(was?.countries ?? []), ...entry.countries])])].map((c) => `${c}-`);
+    for (const k of Object.keys(index.areas)) if (prefixes.some((p) => k.startsWith(p))) delete index.areas[k];
     index.regions = [...index.regions.filter((r) => r.id !== region), entry];
-    for (const k of Object.keys(index.areas)) if (k.startsWith(`${region.toUpperCase()}-`)) delete index.areas[k];
     Object.assign(index.areas, areas);
   } catch (err) {
     failed.push(region);

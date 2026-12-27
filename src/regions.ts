@@ -46,7 +46,9 @@ const LOCAL_WQ = { label: 'Swim Guide and local beach notices', url: 'https://ww
 
 /** ISO 3166-1 country of an area code: "CA-ON" → CA, "VG" → VG, U.S. states and territories → US. */
 export const countryOf = (area: string) => (area.includes('-') ? area.slice(0, area.indexOf('-')) : area === 'VG' ? 'VG' : 'US');
-export const countryName = (cc: string) => COUNTRIES[cc]?.name ?? cc;
+const REGION_NAMES = (() => { try { return new Intl.DisplayNames(['en'], { type: 'region' }); } catch { return undefined; } })();
+/** A country's name; codes without a data region of their own (BQ in the Netherlands) use the browser's English name. */
+export const countryName = (cc: string) => COUNTRIES[cc]?.name ?? (cc.length === 2 ? REGION_NAMES?.of(cc) : undefined) ?? cc;
 
 /** Register subdivision names from the data index ("CA-ON": "Ontario"). None of them have NWS alerts. */
 export function addAreas(names: Record<string, string>) {

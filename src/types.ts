@@ -43,7 +43,8 @@ export interface RegionInfo {
   file: string;               // relative to public/data
   count: number;
   generated: string;
-  bounds: [[number, number], [number, number]];
+  bounds: [[number, number], [number, number]];   // the main part, for Jump to
+  jumps?: { label: string; bounds: [[number, number], [number, number]] }[];   // overseas parts (Aruba, Guadeloupe…)
 }
 
 /** public/data/index.json: the regions, and names for subdivision codes outside the U.S. */

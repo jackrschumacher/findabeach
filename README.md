@@ -74,6 +74,7 @@ git add public/data && git commit -m "Add Canada and Mexico beaches"
 
 The new regions appear in the index, so the app picks them up with no code change: place search accepts those countries, the Jump to menu gets an entry per region, beaches show "Province, Country", and the About page adds a table per country. Things that are US-only:
 
+- **Overseas parts:** build them with their parent country. `fr` brings in Guadeloupe, Martinique, Saint-Martin, Réunion and the rest; `nl` brings in Aruba, Curaçao, Sint Maarten and the Caribbean Netherlands. Codes like `gp` or `aw` alone fail, because OSM has no national boundary for them. Each part gets its own name and Jump to entry, and stays out of the country's own Jump to box.
 - **Alerts:** NWS covers the US only. Elsewhere a beach notes that official alerts aren't included.
 - **Water quality:** `COUNTRIES` in `src/regions.ts` has a link for Canada and Mexico; other countries get Swim Guide.
 - **Ferry islands:** add them to `ISLANDS` in `src/regions.ts` (small islands first). Canada and Mexico have a few.
