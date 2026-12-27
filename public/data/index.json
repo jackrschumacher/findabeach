@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-27T02:50:03.494Z",
+ "generated": "2026-12-27T22:53:41.144Z",
  "regions": [
   {
    "id": "us",
@@ -303,6 +303,26 @@
    ]
   },
   {
+   "id": "nl",
+   "name": "Netherlands",
+   "countries": [
+    "NL"
+   ],
+   "file": "beaches/nl.json",
+   "count": 307,
+   "generated": "2026-12-27T22:53:41.142Z",
+   "bounds": [
+    [
+     12.06689,
+     -70.05364
+    ],
+    [
+     53.50639,
+     6.88538
+    ]
+   ]
+  },
+  {
    "id": "kn",
    "name": "Saint Kitts and Nevis",
    "countries": [
@@ -539,6 +559,19 @@
   "HT-AR": "Artibonite Department",
   "HT-ND": "Département du Nord",
   "HT-NE": "Nord-Est Department",
-  "HT-": "Haiti"
+  "HT-": "Haiti",
+  "NL-": "Netherlands",
+  "NL-ZE": "Zeeland",
+  "NL-FR": "Frisia",
+  "NL-GE": "Gelderland",
+  "NL-OV": "Overijssel",
+  "NL-NB": "North Brabant",
+  "NL-LI": "Limburg",
+  "NL-ZH": "South Holland",
+  "NL-NH": "North Holland",
+  "NL-UT": "Utrecht",
+  "NL-FL": "Flevoland",
+  "NL-DR": "Drenthe",
+  "NL-GR": "Groningen"
  }
 }
